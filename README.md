@@ -57,6 +57,5 @@ Only the active GM performs the migration. Keep the world open until the migrati
 7. Open the world as GM and allow the one-time portal migration to finish.
 8. Keep the original **Stairways** module disabled and leave its folder/data untouched.
 
-## Verification status
+<img width="3440" height="1440" alt="grafik" src="https://github.com/user-attachments/assets/e28f3d18-d15c-4ab1-806b-dcf8be13f010" />
 
-The package is checked for JavaScript syntax, valid JSON, expected native Region behavior data, and ZIP contents. A live Foundry V14 test with an actual GM and player client has not been performed in this environment. The first in-world test should cover: GM same-Scene teleport, player same-Scene teleport, player cross-Scene teleport in both directions, and arrival outside the reverse trigger zone.
