@@ -1,0 +1,508 @@
+import { SOCKET_NAME, notify } from "./constants.js";
+import {
+  getCurrentRegion,
+  getRegionFlag,
+  isStaircaseRegion,
+  regionPosition,
+  resolvePortalPair
+} from "./region-pairs.js";
+import { state } from "./state.js";
+
+const OWNERSHIP_OWNER = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
+const TELEPORT_OPTIONS = Object.freeze({ placement: "center", snap: true, pan: false });
+
+/** Foundry's elected active GM (prefers a non-assistant GM). */
+function activeGm() {
+  return game.users?.activeGM ?? null;
+}
+
+function controlledTokenDocuments() {
+  return (canvas.tokens?.controlled ?? []).map((token) => token.document).filter(Boolean);
+}
+
+/**
+ * Resolve Token documents for a portal activation.
+ *
+ * Explicitly controlled Tokens remain the primary choice. If the marker click
+ * arrives without a controlled Token (for example because the player clicked
+ * the portal marker directly), use the Tokens that Foundry reports as being
+ * inside the source Region. RegionDocument.tokens is the canonical live set;
+ * testInsideRegion is a compatibility/reconciliation fallback.
+ */
+function tokensInsidePortalRegion(sourceRegion) {
+  const scene = sourceRegion?.parent;
+  if (!scene) return [];
+
+  const found = new Map();
+  const add = (token) => {
+    if (!token?.id || token.parent?.id !== scene.id) return;
+    if (!game.user?.isGM && !token.testUserPermission?.(game.user, OWNERSHIP_OWNER)) return;
+    found.set(token.id, token);
+  };
+
+  // Foundry V14 exposes the TokenDocuments currently contained by a Region.
+  for (const token of sourceRegion.tokens ?? []) add(token);
+
+  // Recheck the Scene collection as a fallback in case the Region membership
+  // set has not yet been refreshed on this client.
+  for (const token of scene.tokens?.contents ?? []) {
+    let inside = false;
+    try {
+      inside = typeof token.testInsideRegion === "function" && token.testInsideRegion(sourceRegion);
+    } catch (error) {
+      console.warn("Staircase | Could not test whether a Token is inside the source portal Region.", {
+        tokenId: token.id,
+        regionUuid: sourceRegion.uuid,
+        error
+      });
+    }
+    if (inside) add(token);
+  }
+
+  return [...found.values()];
+}
+
+function resolvePortalTokens(sourceRegion) {
+  const sceneId = sourceRegion?.parent?.id;
+  const controlled = controlledTokenDocuments().filter((token) => token.parent?.id === sceneId);
+  if (controlled.length) return { tokens: controlled, source: "controlled" };
+  return { tokens: tokensInsidePortalRegion(sourceRegion), source: "portal-region" };
+}
+
+function sendTeleportResult(requestId, requesterId, result) {
+  if (!requestId || !requesterId || !game.socket) return;
+  game.socket.emit(SOCKET_NAME, {
+    type: "teleportResult",
+    requestId,
+    requesterId,
+    ...result
+  });
+}
+
+async function openDestinationAndSelect(sceneId, tokenIds, levelId) {
+  const scene = game.scenes.get(sceneId);
+  if (!scene) throw new Error(`Destination Scene ${sceneId} is unavailable to this user.`);
+
+  if (canvas.scene?.id !== sceneId) {
+    await scene.view(levelId ? { level: levelId } : {});
+  } else if (levelId && canvas.level?.id !== levelId) {
+    await scene.view({ level: levelId });
+  }
+
+  const select = () => {
+    if (canvas.scene?.id !== sceneId) return;
+    for (const [index, id] of tokenIds.entries()) {
+      canvas.tokens?.get(id)?.control({ releaseOthers: index === 0 });
+    }
+  };
+
+  if (canvas.ready && canvas.scene?.id === sceneId) select();
+  else Hooks.once("canvasReady", select);
+}
+
+function getTeleportOptions(targetRegion) {
+  const levelId = getRegionFlag(targetRegion, "levelId");
+  return {
+    ...TELEPORT_OPTIONS,
+    ...(levelId ? { level: levelId } : {})
+  };
+}
+
+/**
+ * Call the public RegionDocument API, validating its result rather than
+ * treating a resolved Promise as proof that every requested Token moved.
+ */
+async function teleportWithRegionApi(targetRegion, tokens) {
+  if (!targetRegion?.teleportTokens) {
+    throw new Error("This Foundry Region does not expose teleportTokens().");
+  }
+  const moved = await targetRegion.teleportTokens(tokens, getTeleportOptions(targetRegion));
+  if (!(moved instanceof Map) || moved.size !== tokens.length) {
+    throw new Error(`Region teleport returned ${moved?.size ?? 0} result(s) for ${tokens.length} Token(s).`);
+  }
+  const movedDocuments = [...moved.values()];
+  if (movedDocuments.some((token) => !token?.id)) {
+    throw new Error("Region teleport returned an invalid Token document.");
+  }
+  return moved;
+}
+
+/**
+ * Same-Scene GM fallback. This is intentionally not used for player requests
+ * or cross-Scene moves: it only repairs an in-place token move if the native
+ * Region API rejects the GM's local same-Scene operation.
+ */
+async function moveSameSceneAsGm(targetRegion, tokens, cause) {
+  const scene = targetRegion.parent;
+  const point = regionPosition(targetRegion);
+  if (!game.user?.isGM || !scene || !point || tokens.some((token) => token.parent?.id !== scene.id)) {
+    throw cause;
+  }
+
+  const gridSize = Number(scene.grid?.size) || 100;
+  const updates = tokens.map((token) => ({
+    _id: token.id,
+    x: Math.round(point.x - (Number(token.width) || 1) * gridSize / 2),
+    y: Math.round(point.y - (Number(token.height) || 1) * gridSize / 2)
+  }));
+
+  console.warn("Staircase | Native same-Scene Region teleport failed for the GM; applying a same-Scene Token position fallback.", {
+    sceneId: scene.id,
+    targetRegionUuid: targetRegion.uuid,
+    tokenIds: tokens.map((token) => token.id),
+    error: String(cause?.message ?? cause)
+  });
+
+  await scene.updateEmbeddedDocuments("Token", updates);
+  const moved = new Map();
+  for (const token of tokens) {
+    const current = scene.tokens.get(token.id);
+    if (!current) throw new Error(`Token ${token.id} was not found after the same-Scene fallback.`);
+    moved.set(token, current);
+  }
+  return moved;
+}
+
+function sameSceneTokensAreInsideTarget(targetRegion, moved) {
+  if (typeof targetRegion?.testPoint !== "function") return true;
+  const scene = targetRegion.parent;
+  const gridSize = Number(scene?.grid?.size) || 100;
+  for (const token of moved.values()) {
+    const current = scene?.tokens?.get(token.id) ?? token;
+    const point = {
+      x: current.x + (Number(current.width) || 1) * gridSize / 2,
+      y: current.y + (Number(current.height) || 1) * gridSize / 2,
+      elevation: Number(current.elevation) || 0
+    };
+    try {
+      if (!targetRegion.testPoint(point)) return false;
+    } catch (error) {
+      console.warn("Staircase | Could not verify a same-Scene Token position against the target Region.", error);
+      return true;
+    }
+  }
+  return true;
+}
+
+async function teleportTokenSet(targetRegion, tokens, { allowSameSceneGmFallback = false } = {}) {
+  const sameScene = tokens.every((token) => token.parent?.id === targetRegion.parent?.id);
+  try {
+    const moved = await teleportWithRegionApi(targetRegion, tokens);
+    if (allowSameSceneGmFallback && sameScene && game.user?.isGM && !sameSceneTokensAreInsideTarget(targetRegion, moved)) {
+      return await moveSameSceneAsGm(
+        targetRegion,
+        tokens.map((token) => targetRegion.parent.tokens.get(token.id) ?? token),
+        new Error("Foundry resolved the Region teleport but the Token did not arrive inside the destination Region.")
+      );
+    }
+    return moved;
+  } catch (error) {
+    if (allowSameSceneGmFallback && sameScene && game.user?.isGM) {
+      return await moveSameSceneAsGm(targetRegion, tokens, error);
+    }
+    throw error;
+  }
+}
+
+/**
+ * Process one cross-Scene player request on the active GM. Every accepted
+ * request receives a result, including unexpected validation or API errors,
+ * so the requesting player is never left with a silent timeout.
+ */
+async function teleportAsGM(message) {
+  const { gmId, sourceSceneId, sourceRegionUuid, targetRegionUuid, tokenIds, requesterId, requestId } = message;
+  if (!game.user?.isGM || !game.user.active || gmId !== game.user.id) return;
+
+  console.info("Staircase | Active GM accepted a player cross-Scene teleport request.", {
+    gmId, requesterId, requestId, sourceSceneId, sourceRegionUuid, targetRegionUuid, tokenIds
+  });
+
+  try {
+    const requester = game.users.get(requesterId);
+    const sourceScene = game.scenes.get(sourceSceneId);
+    let sourceRegion = getCurrentRegion(sourceRegionUuid);
+    let targetRegion = getCurrentRegion(targetRegionUuid);
+
+    if (!sourceRegion) {
+      const resolved = await fromUuid(sourceRegionUuid).catch(() => null);
+      sourceRegion = getCurrentRegion(resolved?.uuid ?? sourceRegionUuid);
+    }
+    if (!targetRegion) {
+      const resolved = await fromUuid(targetRegionUuid).catch(() => null);
+      targetRegion = getCurrentRegion(resolved?.uuid ?? targetRegionUuid);
+    }
+
+    const validTokenIds = Array.isArray(tokenIds) && tokenIds.length > 0 && tokenIds.every((id) => typeof id === "string");
+    const isValidPair = validTokenIds
+      && isStaircaseRegion(sourceRegion)
+      && isStaircaseRegion(targetRegion)
+      && sourceRegion.parent?.id === sourceSceneId
+      && targetRegion.parent?.id !== sourceSceneId
+      && getRegionFlag(sourceRegion, "partnerUuid") === targetRegion.uuid
+      && getRegionFlag(targetRegion, "partnerUuid") === sourceRegion.uuid
+      && (!getRegionFlag(sourceRegion, "pairId") || getRegionFlag(sourceRegion, "pairId") === getRegionFlag(targetRegion, "pairId"))
+      && !getRegionFlag(sourceRegion, "disabled")
+      && !getRegionFlag(targetRegion, "disabled");
+
+    if (!requester?.active || requester.isGM || !sourceScene || !isValidPair) {
+      console.warn("Staircase | Cross-Scene request rejected during validation.", {
+        requesterActive: Boolean(requester?.active),
+        requesterIsGM: Boolean(requester?.isGM),
+        sourceSceneFound: Boolean(sourceScene),
+        sourceRegionFound: Boolean(sourceRegion),
+        targetRegionFound: Boolean(targetRegion),
+        isValidPair
+      });
+      sendTeleportResult(requestId, requesterId, { ok: false, reason: "invalid" });
+      return;
+    }
+
+    if (getRegionFlag(sourceRegion, "locked") === true || getRegionFlag(targetRegion, "locked") === true) {
+      sendTeleportResult(requestId, requesterId, { ok: false, reason: "locked" });
+      return;
+    }
+    if (game.paused) {
+      sendTeleportResult(requestId, requesterId, { ok: false, reason: "paused" });
+      return;
+    }
+
+    const tokens = tokenIds.map((id) => sourceScene.tokens.get(id)).filter(Boolean);
+    if (tokens.length !== tokenIds.length || tokens.some((token) => !token.testUserPermission(requester, OWNERSHIP_OWNER))) {
+      sendTeleportResult(requestId, requesterId, { ok: false, reason: "permission" });
+      return;
+    }
+
+    const moved = await teleportTokenSet(targetRegion, tokens);
+    const tokenIdsAfter = [...moved.values()].map((token) => token.id);
+    console.info("Staircase | Active GM completed the player's cross-Scene teleport.", {
+      requestId,
+      requesterId,
+      sourceSceneId,
+      targetSceneId: targetRegion.parent.id,
+      tokenIdsBefore: tokenIds,
+      tokenIdsAfter
+    });
+    sendTeleportResult(requestId, requesterId, {
+      ok: true,
+      targetSceneId: targetRegion.parent.id,
+      targetLevelId: getRegionFlag(targetRegion, "levelId"),
+      tokenIds: tokenIdsAfter
+    });
+  } catch (error) {
+    console.error("Staircase | Active GM failed to process the player's cross-Scene teleport request.", {
+      requestId,
+      requesterId,
+      error
+    });
+    sendTeleportResult(requestId, requesterId, {
+      ok: false,
+      reason: "failed",
+      error: String(error?.message ?? error)
+    });
+  }
+}
+
+async function handleSocketMessage(message) {
+  if (!message || typeof message !== "object") return;
+
+  if (message.type === "teleportRequest") {
+    if (message.gmId !== game.user.id) return;
+    await teleportAsGM(message);
+    return;
+  }
+
+  if (message.type !== "teleportResult" || message.requesterId !== game.user.id) return;
+  if (!state.socketRequestIds.has(message.requestId)) return;
+  state.socketRequestIds.delete(message.requestId);
+
+  if (!message.ok) {
+    if (message.reason === "locked") notify("warn", "messages.portalLocked");
+    else if (message.reason === "paused") notify("warn", "messages.paused");
+    else if (message.reason === "permission") notify("error", "messages.permission");
+    else notify("error", message.error || "messages.teleportFailed");
+    console.warn("Staircase | Cross-Scene teleport request was rejected.", message);
+    return;
+  }
+
+  try {
+    await openDestinationAndSelect(message.targetSceneId, message.tokenIds ?? [], message.targetLevelId);
+    notify("info", "messages.teleported");
+  } catch (error) {
+    console.error("Staircase | Tokens were teleported, but the destination Scene could not be opened for the requester.", error);
+    notify("warn", "messages.destinationOpenFailed");
+  }
+}
+
+export function registerTeleportSocket() {
+  if (!game.socket) {
+    console.error("Staircase | Socket is unavailable; cross-Scene player teleport requests cannot be registered.");
+    return;
+  }
+  game.socket.on(SOCKET_NAME, (message) => {
+    void handleSocketMessage(message).catch((error) => {
+      console.error("Staircase | Unhandled teleport socket error.", error, message);
+    });
+  });
+  console.info("Staircase | Teleport socket listener registered.");
+}
+
+export async function teleportFromMarker(sourceRegionOrUuid) {
+  const sourceUuid = typeof sourceRegionOrUuid === "string" ? sourceRegionOrUuid : sourceRegionOrUuid?.uuid;
+  const sourceRegion = getCurrentRegion(sourceUuid);
+  if (!sourceRegion || !isStaircaseRegion(sourceRegion)) {
+    console.warn("Staircase | Click ignored: source portal Region is no longer available.", { sourceUuid });
+    return;
+  }
+
+  try {
+    const endpoints = await resolvePortalPair(sourceUuid);
+    const currentSource = getCurrentRegion(sourceUuid);
+    const targetRegion = endpoints.find((endpoint) => endpoint.uuid !== sourceUuid);
+    if (!currentSource || !targetRegion || !isStaircaseRegion(targetRegion) ||
+        getRegionFlag(currentSource, "partnerUuid") !== targetRegion.uuid ||
+        getRegionFlag(targetRegion, "partnerUuid") !== currentSource.uuid) {
+      notify("error", "messages.partnerMissing");
+      console.warn("Staircase | Click rejected: reciprocal portal pair could not be resolved.", { sourceUuid, endpoints: endpoints.map((endpoint) => endpoint.uuid) });
+      return;
+    }
+
+    const locked = getRegionFlag(currentSource, "locked") === true || getRegionFlag(targetRegion, "locked") === true;
+    if (locked && !game.user.isGM) {
+      notify("warn", "messages.portalLocked");
+      return;
+    }
+    if ((getRegionFlag(currentSource, "disabled") || getRegionFlag(targetRegion, "disabled")) && !game.user.isGM) {
+      notify("warn", "messages.disabled");
+      return;
+    }
+    if (game.paused && !game.user.isGM) {
+      notify("warn", "messages.paused");
+      return;
+    }
+
+    const tokenSelection = resolvePortalTokens(currentSource);
+    const tokens = tokenSelection.tokens;
+    if (!tokens.length) {
+      notify("info", "messages.selectToken");
+      console.info("Staircase | Portal click found no controlled or owned Token inside the source Region.", {
+        userId: game.user.id,
+        isGM: game.user.isGM,
+        sceneId: currentSource.parent.id,
+        sourceRegionUuid: currentSource.uuid,
+        controlledPlaceables: canvas.tokens?.controlled?.length ?? 0,
+        regionTokenCount: currentSource.tokens?.size ?? [...(currentSource.tokens ?? [])].length,
+        sceneTokenCount: currentSource.parent.tokens?.size ?? currentSource.parent.tokens?.contents?.length ?? 0
+      });
+      return;
+    }
+
+    console.info("Staircase | Portal Token selection resolved.", {
+      userId: game.user.id,
+      isGM: game.user.isGM,
+      source: tokenSelection.source,
+      tokenIds: tokens.map((token) => token.id),
+      sourceRegionUuid: currentSource.uuid
+    });
+
+    if (!game.user.isGM && tokens.some((token) => !token.testUserPermission(game.user, OWNERSHIP_OWNER))) {
+      notify("error", "messages.permission");
+      return;
+    }
+
+    if (Hooks.call("PreStaircaseTeleport", {
+      sourceRegion: currentSource,
+      targetRegion,
+      tokens,
+      userId: game.user.id
+    }) === false) return;
+
+    const isCrossScene = currentSource.parent.id !== targetRegion.parent.id;
+    console.info("Staircase | Teleport activated.", {
+      userId: game.user.id,
+      isGM: game.user.isGM,
+      tokenIds: tokens.map((token) => token.id),
+      sourceSceneId: currentSource.parent.id,
+      targetSceneId: targetRegion.parent.id,
+      isCrossScene,
+      sourceRegionUuid: currentSource.uuid,
+      targetRegionUuid: targetRegion.uuid
+    });
+
+    // Players need the active GM for cross-Scene Token creation/deletion.
+    // Same-Scene movement stays local; the GM always acts directly.
+    if (game.user.isGM || !isCrossScene) {
+      const moved = await teleportTokenSet(targetRegion, tokens, {
+        allowSameSceneGmFallback: game.user.isGM && !isCrossScene
+      });
+      Hooks.callAll("StaircaseTeleport", {
+        sourceRegion: currentSource,
+        targetRegion,
+        tokens,
+        moved,
+        userId: game.user.id
+      });
+
+      if (isCrossScene) {
+        const tokenIds = [...moved.values()].map((token) => token.id);
+        await openDestinationAndSelect(targetRegion.parent.id, tokenIds, getRegionFlag(targetRegion, "levelId"));
+      } else {
+        // Same-Scene Region teleports retain document IDs; reassert control in
+        // case a system or canvas refresh released the selection during update.
+        for (const [index, token] of [...moved.values()].entries()) {
+          canvas.tokens?.get(token.id)?.control({ releaseOthers: index === 0 });
+        }
+      }
+      notify("info", "messages.teleported");
+      console.info("Staircase | Teleport completed locally.", {
+        userId: game.user.id,
+        isGM: game.user.isGM,
+        isCrossScene,
+        tokenIdsBefore: tokens.map((token) => token.id),
+        tokenIdsAfter: [...moved.values()].map((token) => token.id)
+      });
+      return;
+    }
+
+    const gm = activeGm();
+    if (!gm?.active) {
+      notify("error", "messages.noGM");
+      console.error("Staircase | No active GM is available for a player cross-Scene teleport.");
+      return;
+    }
+
+    const requestId = foundry.utils.randomID(16);
+    state.socketRequestIds.add(requestId);
+    console.info("Staircase | Sending cross-Scene teleport request to active GM.", {
+      gmId: gm.id,
+      requestId,
+      requesterId: game.user.id,
+      sourceSceneId: currentSource.parent.id,
+      targetSceneId: targetRegion.parent.id,
+      tokenIds: tokens.map((token) => token.id)
+    });
+
+    game.socket.emit(SOCKET_NAME, {
+      type: "teleportRequest",
+      gmId: gm.id,
+      requestId,
+      requesterId: game.user.id,
+      sourceSceneId: currentSource.parent.id,
+      sourceRegionUuid: currentSource.uuid,
+      targetRegionUuid: targetRegion.uuid,
+      tokenIds: tokens.map((token) => token.id)
+    });
+
+    window.setTimeout(() => {
+      if (!state.socketRequestIds.delete(requestId)) return;
+      notify("error", "messages.teleportTimeout");
+      console.error("Staircase | The active GM did not return a teleport result before the timeout.", {
+        gmId: gm.id,
+        requestId,
+        requesterId: game.user.id
+      });
+    }, 15000);
+  } catch (error) {
+    console.error("Staircase | Teleport execution failed.", error);
+    notify("error", "messages.teleportFailed");
+  }
+}

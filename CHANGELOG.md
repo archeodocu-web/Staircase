@@ -1,0 +1,100 @@
+## 3.2.7
+- Replaced click-to-teleport with Foundry V14 native Region "Teleport Token" behaviors triggered automatically on `tokenMoveIn`.
+- Each trigger teleports to a separate, behavior-free landing Region in the opposite endpoint’s Scene, offset beyond that opposite trigger zone to prevent immediate return teleports.
+- Cross-Scene teleportation is handled by Foundry’s GM-triggered Region event flow rather than player-side Token selection or marker clicks.
+- Existing 3.2.4–3.2.6 portal pairs are migrated in place by the active GM; their endpoint Regions are activated without showing their shapes on the normal canvas.
+- Corrected Region visibility to use the numeric `CONST.REGION_VISIBILITY.LAYER` value required by Foundry V14.
+- Made portal marker sprites pointer-transparent so they cannot intercept Token selection or dragging; GM hover and right-click management remain available.
+- Sized landing Regions to accommodate the largest Token across the world and preserved the destination endpoint’s Level assignment.
+- A locked pair disables its native Region behavior globally; unlocking reactivates automatic teleportation.
+
+## 3.2.4
+- Reworked teleport execution so the Region API result is validated before reporting success.
+- Added a GM-only same-Scene fallback that moves Tokens to the destination endpoint if the native Region teleport rejects the operation or leaves Tokens outside the destination Region.
+- Reworked the player cross-Scene socket handler so every accepted request returns an explicit success or failure response, including unexpected validation and execution errors.
+- Added diagnostics for marker clicks, token selection, active-GM requests, GM request acceptance, and completed teleports.
+- Added explicit destination Level options when invoking the Region teleport API and reasserted same-Scene Token control after teleportation.
+
+# Changelog
+
+## 3.2.3
+- Removed the GM-only camera-jump fallback: every portal click now requires explicitly selected Tokens and never pretends that changing the viewed Scene is a token teleport.
+- GM teleport clicks bypass redundant per-Token ownership pre-checks while preserving Foundry's native Region teleport permission enforcement.
+- Player cross-Scene requests are addressed to the exact active GM; only that GM handles the request and returns an explicit result.
+- Added source/target Region UUID resolution fallback and diagnostics for cross-Scene requests, validation failures, and completed moves.
+- Destination Token selection waits for the destination Scene canvas to be ready.
+
+## 3.2.2
+- Fixed player cross-Scene teleports by routing every cross-Scene player request through Foundry's canonical active GM.
+- Replaced the custom sorted active-GM selection with `game.users.activeGM` to avoid unanswered socket requests.
+- Resolve cross-Scene Region endpoints directly from Scene collections during GM socket handling.
+- Restricted portal teleport activation to left-click; right-click is reserved for the GM portal HUD and suppresses the underlying native context menu.
+
+## 3.2.1
+- A locked portal pair now blocks player teleportation, both on direct local teleports and on GM-authorized cross-Scene socket requests; the GM can still use the portal.
+- Added GM-only lock and hidden-state badges to portal markers (padlock and crossed-out eye); both indicators remain visible even when the marker is hidden from players.
+- Added matching status information to the GM hover tooltip and clarified the lock's player-facing behavior in the management menu and notifications.
+- GM can teleport with a normal marker click when Tokens are selected; right-click remains reserved for portal management.
+
+## 3.2.0
+- Refactored portal endpoint management around current native Region documents and stable Region UUIDs.
+- Kept Foundry's native Region document synchronization as the source of truth; no parallel portal-document socket protocol or Scene-flag document store was introduced.
+- Added pair-aware update/delete operations with per-pair operation guards, per-Scene batching, post-operation verification, and retry for surviving endpoints.
+- Added a separate `locked` state for management protection; it is distinct from disabling teleportation.
+- Added a right-click portal management menu for locking, player visibility, activation, portal type, destination viewing, and pair deletion.
+- Marker callbacks now resolve the current Region by UUID rather than retaining stale document references.
+- Added generation-guarded marker refreshes and hover cleanup during Region deletion and Canvas teardown.
+- Kept the placement InteractionLayer temporary; Token selection and dragging remain Foundry's normal interaction path outside the two placement clicks.
+- Strengthened teleport validation to require a reciprocal, matching pair and active endpoints.
+
+## 3.1.5
+- Added stale Region-reference validation to portal marker interactions.
+- Cleared a hovered portal immediately when Foundry emits `deleteRegion`.
+- Made deletion idempotent and silently ignore an already-removed hover target instead of showing a misleading warning.
+- Guarded asynchronous marker refreshes so older in-flight renders cannot replace newer scene state.
+
+## 3.1.4
+- Fixed module startup: exported `removeMarkers`, which was imported by `src/main.js` but missing from `src/overlay.js`.
+- Canvas teardown now reliably clears Staircase marker sprites through the exported cleanup function.
+
+## 3.1.3
+- Make portal placement one-shot: one activation creates exactly one pair of two endpoints, then the tool exits. A third click cannot extend or chain the completed pair.
+- Automatically return the Foundry Scene Controls to the Tokens/select tool after the second point, preventing the placement layer from intercepting token selection and movement.
+- Ignore rapid extra clicks while the pair is being saved.
+- Reject new endpoints placed on top of existing Staircase endpoints, so one endpoint cannot acquire overlapping/multiple links.
+- Preserve GM-only connector lines and destination tooltips, with hover + Delete/Backspace deletion and no persistent selection mode.
+
+
+## 3.1.2
+- Hide same-Scene connector lines from players; keep them visible to the GM only.
+- Hide destination tooltips and destination coordinates from players.
+- Remove the Select/arrow tool and all persistent portal-selection state.
+- GM can hover one endpoint and press Delete/Backspace to remove the complete pair without a preliminary selection click.
+- Only one hovered endpoint is highlighted at a time.
+- Automatically deactivate the placement layer after a pair is created and restore the previously active Foundry layer, so token selection and dragging work normally.
+- Right-click or Escape cancels the pending first point and exits placement mode.
+- Preserve the first endpoint while switching scenes to place the second endpoint.
+
+
+## 3.1.1
+- Unified the door, window, and ladder SVG markers to match the stairs marker: identical tile, border, line weight, white stroke, and baseline treatment.
+- Removed the window icon’s separate blue accents and the door icon’s amber knob so the set reads as one family.
+- Standardized the window toolbar icon on the same Font Awesome solid family as the other portal tools.
+
+## 3.1.0
+- Replaced Pixi Graphics line drawing with rotated white-pixel Sprites; this avoids the missing `Graphics.stroke()` method in the user's Foundry V14 runtime.
+- Added boxed SVG markers for stairs, doors, windows, and ladders.
+- Added portal type tools to the Staircase toolbar.
+- Added orange hover/selection highlighting and a tooltip naming the connected scene, portal type, and coordinates.
+- GM can select an existing portal pair and delete both endpoints with Delete/Backspace. Alt-click on a marker still teleports the GM.
+- Existing 3.0.x portal pairs without a type flag default to the stairs icon.
+
+## 3.0.1
+- Isolated line-rendering errors so portal markers and native Region creation remain available.
+- Separated portal document creation from post-creation marker refresh to avoid false failure messages and duplicate retries.
+- Added the stylesheet file referenced by older cached module metadata.
+
+## 3.0.0
+- Recreated the original Stairways-style two-click placement workflow.
+- Stores endpoints as native Foundry Regions.
+- Uses Foundry native Region teleportation.

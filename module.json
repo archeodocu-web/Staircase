@@ -1,0 +1,31 @@
+{
+  "id": "staircase",
+  "type": "module",
+  "title": "Staircase",
+  "description": "Automatic token teleport zones built on native Foundry V14 Regions, with paired landing zones and GM portal controls.",
+  "version": "3.2.7",
+  "compatibility": {
+    "minimum": "14",
+    "verified": "14.369"
+  },
+  "esmodules": [
+    "src/main.js"
+  ],
+  "languages": [
+    {
+      "lang": "de",
+      "name": "Deutsch",
+      "path": "lang/de.json"
+    },
+    {
+      "lang": "en",
+      "name": "English",
+      "path": "lang/en.json"
+    }
+  ],
+  "license": "LICENSE",
+  "readme": "README.md",
+  "styles": [
+    "styles/staircase.css"
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "staircase": {
+    "regionName": "Staircase teleport zone",
+    "messages": {
+      "onlyGM": "Only the GM can create Staircase portals.",
+      "firstPlaced": "First portal point placed. Click a second point on this or another Scene.",
+      "samePoint": "The second point must be at a different position.",
+      "pairCreated": "Portal pair created. Two automatic trigger zones and separate landing zones are linked; the Token tool is active again.",
+      "pendingCancelled": "The pending portal connection was cancelled.",
+      "placementStopped": "Portal placement stopped. Normal scene controls are active again.",
+      "placementCancelled": "The pending first portal point was discarded.",
+      "createFailed": "The portal pair could not be created. The first point remains pending.",
+      "partnerMissing": "The destination portal could not be found. Check that both Regions still exist.",
+      "disabled": "This portal is currently disabled.",
+      "disabledOn": "Automatic teleportation for this portal pair disabled.",
+      "disabledOff": "Automatic teleportation for this portal pair enabled.",
+      "hiddenOn": "Portal marker hidden from players.",
+      "hiddenOff": "Portal marker shown to players again.",
+      "paused": "The game is paused. Players cannot use Staircase portals right now.",
+      "permission": "You do not have permission to move this Token through the portal.",
+      "teleportFailed": "Automatic teleportation failed. Check the destination Region and the Foundry console.",
+      "teleported": "Token automatically teleported.",
+      "noGM": "No active GM is online to perform the cross-Scene teleport.",
+      "teleportTimeout": "The GM did not respond to the teleport request in time.",
+      "destinationOpenFailed": "The Tokens were teleported, but the destination Scene could not be opened.",
+      "placementReady": "Staircase is active. Click the first portal point.",
+      "placementResume": "The first point is still pending. Click the second point.",
+      "pairDeleted": "Portal pair and both endpoints deleted.",
+      "deleteFailed": "The portal pair under the pointer could not be deleted.",
+      "connectedTo": "Connected to: {scene} · {type} · {details}",
+      "unknownScene": "unknown scene",
+      "otherPoint": "other point on this scene",
+      "destinationPoint": "destination point",
+      "stairsSelected": "Stair portal selected. Click the first point.",
+      "doorSelected": "Door portal selected. Click the first point.",
+      "windowSelected": "Window portal selected. Click the first point.",
+      "ladderSelected": "Ladder portal selected. Click the first point.",
+      "hoveredMissing": "The portal under the pointer could not be found.",
+      "hoverDeleteHint": "Move a Token into this area to teleport automatically. To delete: keep the pointer over the icon and press Delete. Right-click opens portal management.",
+      "endpointAlreadyUsed": "A Staircase endpoint already exists here. Each endpoint can belong to only one portal pair.",
+      "partnerUnavailable": "The destination endpoint is unavailable.",
+      "portalLocked": "This portal is locked.",
+      "lockedOn": "Portal pair locked. Automatic teleportation is disabled for all users.",
+      "lockedOff": "Portal pair unlocked.",
+      "operationBusy": "This portal is already being modified. Please retry.",
+      "updateFailed": "The portal settings could not be saved.",
+      "lockedStatus": "LOCKED: This portal is disabled for all users.",
+      "hiddenStatus": "HIDDEN: The portal marker is hidden from players."
+    },
+    "ui": {
+      "controls": {
+        "group": "Staircase portals",
+        "place": "Connect two map points"
+      },
+      "tools": {
+        "stairs": "Place stair portal",
+        "door": "Place door portal",
+        "window": "Place window portal",
+        "ladder": "Place ladder portal"
+      }
+    },
+    "types": {
+      "stairs": "Stairs",
+      "door": "Door",
+      "window": "Window",
+      "ladder": "Ladder"
+    },
+    "menu": {
+      "title": "Manage Portal",
+      "lock": "Lock portal",
+      "unlock": "Unlock portal",
+      "show": "Show to players",
+      "hide": "Hide from players",
+      "enable": "Enable portal",
+      "disable": "Disable portal",
+      "portalType": "Symbol / Portal Type",
+      "viewDestination": "View destination",
+      "deletePair": "Delete portal pair"
+    }
+  }
+}
