@@ -30,12 +30,6 @@ Points snap to the grid by default. Hold **Shift** to place at the exact clicked
 - A locked pair disables its automatic Region Behaviors for **all users**, including the GM. Unlock it to reactivate the zones. The separate disabled setting also disables teleportation for all users.
 - Hiding a marker only hides the icon for players; it does not deactivate the underlying Region. The hide option is therefore visual concealment, not access control.
 
-## Existing portal migration
-
-When the module is updated to 3.2.7, the active GM automatically upgrades existing Staircase portal pairs from versions 3.2.4–3.2.6. It creates the two landing Regions, activates the endpoint Regions, and adds the native Teleport Token Behaviors. The existing portal pair IDs, endpoint UUIDs, positions, types, and player marker visibility flags are retained.
-
-Only the active GM performs the migration. Keep the world open until the migration messages appear in the GM console. If a pair cannot be migrated, Staircase logs its pair ID and the reason so it can be inspected without deleting the original endpoints.
-
 ## Synchronization and document lifecycle
 
 - Scene Regions are the persistent source of truth; Staircase does not keep a parallel portal database in Scene flags.
