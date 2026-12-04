@@ -1,55 +1,43 @@
 # Staircase 3.2.7
+### Automatic Portals for Foundry Virtual Tabletop V14
 
-Staircase creates paired automatic teleport zones using native Foundry VTT V14 **Region** documents and the built-in **Teleport Token** Region Behavior. A player or GM does not click a marker and does not need to preselect a Token: moving a Token into a trigger Region starts the teleport automatically.
+**Module ID:** `staircase`
 
-## Create a portal pair
+## About the Project
 
-1. As GM, open the left Scene Controls and select the Staircase group below Walls.
-2. Choose Stairs, Door, Window, or Ladder.
-3. Click the first trigger point.
-4. Click the second trigger point on the same Scene, or switch Scenes and click the destination trigger point.
-5. Staircase creates two linked trigger Regions and two separate landing Regions, then returns to the normal Token tool.
+Staircase makes travelling between locations in Foundry VTT simple and seamless.
 
-Points snap to the grid by default. Hold **Shift** to place at the exact clicked location. Right-click or Escape cancels an unfinished pair. To create another pair, explicitly activate Staircase again.
+Game Masters can create automatic teleportation connections using Stairs, Doors, Windows, or Ladders. Players simply move their tokens into a designated area, and Foundry automatically transports them to the linked destination.
 
-## How automatic teleportation works
+No clicking portal icons, selecting tokens, or manually activating teleportation is required.
 
-- Each endpoint is an active native Region with a built-in **Teleport Token** behavior subscribed to Foundry's `tokenMoveIn` event.
-- When a Token is moved into the trigger zone, Foundry automatically moves it to the paired endpoint's separate landing Region.
-- The landing Region has no teleport behavior. For an A-to-B trip it is created in B’s Scene, just beyond B’s trigger zone; the reverse direction has its own landing Region in A’s Scene. A Token therefore arrives outside the reverse trigger instead of being bounced straight back.
-- The landing Region is sized for the largest Token across the world and uses the destination endpoint's Level when one is set.
-- The endpoint and landing Region shapes are only shown on the Regions layer. They remain active during normal play without drawing large coloured areas over the map.
-- Portal icons remain decorative. They no longer intercept left-clicks or trigger teleportation; normal Token selection and dragging are left to Foundry.
+## Features
 
-## GM portal management
+- **Automatic Teleportation:** Move a token into a trigger zone to activate teleportation.
+- **Scene Connections:** Connect locations on the same Scene or between different Scenes.
+- **Multiple Portal Types:** Stairs, Doors, Windows, and Ladders.
+- **Smart Landing Zones:** Separate landing areas prevent tokens from immediately teleporting back.
+- **Portal Management:** Game Masters can lock, hide, enable, disable, change icons, or delete portal connections.
+- **Native Integration:** Uses Foundry VTT's built-in Region documents and Teleport Token behavior.
 
-- Hover a marker to highlight it and show the destination Scene and coordinates. This information is GM-only.
-- Press **Delete** or **Backspace** while hovering to delete the complete pair, including both landing Regions.
-- Right-click a marker to open the independent Staircase portal menu. It does not change the active Canvas layer.
-- The menu can lock/unlock a portal, hide/show its marker for players, enable/disable automatic teleportation, change the pair's icon type, show the destination, or delete both endpoints and their landing Regions.
-- A locked pair disables its automatic Region Behaviors for **all users**, including the GM. Unlock it to reactivate the zones. The separate disabled setting also disables teleportation for all users.
-- Hiding a marker only hides the icon for players; it does not deactivate the underlying Region. The hide option is therefore visual concealment, not access control.
+## Installation
 
-## Synchronization and document lifecycle
+1. Shut down Foundry VTT.
+2. Back up your world and existing `Data/modules/staircase` folder.
+3. Completely remove the old `staircase` folder. Do not merge files.
+4. Extract the ZIP and copy the new `staircase` folder into `Data/modules/`.
+5. Verify that `Data/modules/staircase/module.json` exists and reports version 3.2.7.
+6. Start Foundry VTT V14 and enable Staircase under Add-on Modules.
+7. Open your world as GM and allow the one-time portal migration to finish.
+8. Keep the original **Stairways** module disabled and leave its files untouched.
 
-- Scene Regions are the persistent source of truth; Staircase does not keep a parallel portal database in Scene flags.
-- Each trigger endpoint carries `flags.staircase` metadata and stores its reciprocal endpoint UUID.
-- Each landing Region is linked to its trigger endpoint by UUID and shares the pair ID.
-- Native Foundry Region Behaviors handle `tokenMoveIn` and the teleport operation. Foundry requires Region events to be triggered by a GM; keep a GM connected during play. Staircase no longer waits for a selected Token or intercepts a marker click.
-- Marker callbacks retain only a Region UUID and resolve the current Region from the Scene collection when an interaction occurs.
-- Pair updates are grouped per Scene, and incomplete cross-Scene updates are checked and retried. Pair deletion is guarded against concurrent local operations, batched per Scene, and verified against the live Scene collections.
-- Refreshes use a generation check so a slower texture load cannot replace a newer marker set or resurrect markers from a previous Scene state.
+**Important:** A Game Master must remain connected during gameplay because Foundry requires Region events to be triggered by a GM.
 
-## Install / update
+## Project Goal
 
-1. Shut Foundry down.
-2. Back up the current world and the existing `Data/modules/staircase` folder.
-3. Remove the existing `Data/modules/staircase` folder completely; do not merge files.
-4. Extract the ZIP and copy the contained `staircase` folder into `Data/modules/`.
-5. Verify that `Data/modules/staircase/module.json` exists and reports version **3.2.7**.
-6. Start Foundry V14 and enable **Staircase** in Add-on Modules.
-7. Open the world as GM and allow the one-time portal migration to finish.
-8. Keep the original **Stairways** module disabled and leave its folder/data untouched.
+Staircase aims to make travelling through virtual worlds feel natural. Doors lead somewhere, stairs connect levels, and portals simply work when players walk through them.
+
+No unnecessary clicks. Just seamless movement.
 
 <img width="3440" height="1440" alt="grafik" src="https://github.com/user-attachments/assets/e28f3d18-d15c-4ab1-806b-dcf8be13f010" />
 
