@@ -429,6 +429,49 @@ async function viewPortalDestination(regionUuid) {
   return true;
 }
 
+// A GM can use a marker as a scene-navigation control when no Token is
+// currently controlled. This is intentionally separate from Region teleport:
+// Token movement continues to be handled by Foundry's native Region behavior.
+let portalSceneActivationInProgress = false;
+
+async function activatePortalDestination(regionUuid) {
+  if (!game.user?.isGM || portalSceneActivationInProgress) return false;
+  portalSceneActivationInProgress = true;
+  try {
+    const region = getCurrentRegion(regionUuid);
+    if (!region || !isStaircaseRegion(region)) return false;
+
+    const endpoints = await resolvePortalPair(regionUuid);
+    const partner = endpoints.find((endpoint) => endpoint.uuid !== regionUuid);
+    if (!partner?.parent) {
+      notify("warn", "messages.partnerMissing");
+      return false;
+    }
+
+    const targetScene = partner.parent;
+    const targetLevelId = getRegionFlag(partner, "levelId");
+    const viewOptions = targetLevelId ? { level: targetLevelId } : {};
+
+    // Activate is deliberate: unlike view(), it sets the world-active Scene
+    // and pulls the connected users along. pullUsers also handles a Scene that
+    // was already active while users were viewing other Scenes.
+    await targetScene.activate({ pullUsers: true, viewOptions });
+
+    const point = regionPosition(partner);
+    if (point && canvas.ready && canvas.scene?.id === targetScene.id) {
+      if (typeof canvas.animatePan === "function") canvas.animatePan(point);
+      else canvas.pan(point);
+    }
+    return true;
+  } catch (error) {
+    console.error("Staircase | Could not activate the portal destination Scene.", { regionUuid, error });
+    notify("error", "messages.sceneSwitchFailed");
+    return false;
+  } finally {
+    portalSceneActivationInProgress = false;
+  }
+}
+
 function nativePointerEvent(event) {
   return event?.nativeEvent ?? event?.originalEvent ?? event?.data?.originalEvent ?? null;
 }
@@ -480,6 +523,23 @@ function registerMarkerDomEvents() {
     void showPartnerTooltip(hit.regionUuid, event);
   };
 
+  const onPointerDown = (event) => {
+    // Only an unmodified left-click by a GM with no controlled Token navigates.
+    // With a controlled Token, Foundry retains its normal click/selection logic.
+    if (!game.user?.isGM || state.placementActive || event.button !== 0) return;
+    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+    if ((canvas.tokens?.controlled?.length ?? 0) > 0) return;
+    const hit = markerAtPointer(event);
+    if (!hit) return;
+
+    // The marker is visually transparent to Pixi so Token interaction is not
+    // affected elsewhere. On this precise hit, consume the pointer event before
+    // Foundry can interpret the click as a canvas interaction.
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    void activatePortalDestination(hit.regionUuid);
+  };
+
   const onContextMenu = (event) => {
     if (!game.user?.isGM || state.placementActive) return;
     const hit = markerAtPointer(event);
@@ -490,10 +550,14 @@ function registerMarkerDomEvents() {
   };
 
   const onPointerLeave = () => clearHoveredPortal();
+  // Capture before Foundry's canvas handlers so a marker click cannot also
+  // select a Token or start a canvas drag underneath the marker.
+  view.addEventListener("pointerdown", onPointerDown, true);
   view.addEventListener("pointermove", onPointerMove);
   view.addEventListener("contextmenu", onContextMenu);
   view.addEventListener("pointerleave", onPointerLeave);
   markerInputCleanup = () => {
+    view.removeEventListener("pointerdown", onPointerDown, true);
     view.removeEventListener("pointermove", onPointerMove);
     view.removeEventListener("contextmenu", onContextMenu);
     view.removeEventListener("pointerleave", onPointerLeave);
@@ -602,8 +666,9 @@ export async function refreshMarkers() {
       sprite.alpha = getRegionFlag(current, "disabled") ? 0.48 : 1;
       sprite.label = "Staircase portal";
       sprite.staircaseRegionUuid = current.uuid;
-      // Decorative marker only: native Region tokenMoveIn behavior handles
-      // teleportation. Never intercept pointer input needed to select/drag Tokens.
+      // Native Region tokenMoveIn behavior handles Token teleportation. The
+      // marker remains Pixi-event-transparent; a narrowly scoped DOM capture
+      // handler provides GM scene navigation only when no Token is controlled.
       sprite.eventMode = "none";
       await addGmStatusBadges(sprite, current);
       if (isObsoleteRefresh(generation, sceneId)) {

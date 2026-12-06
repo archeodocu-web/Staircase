@@ -36,7 +36,7 @@
       "windowSelected": "Portaltyp Fenster ausgewählt. Klicke auf den ersten Punkt.",
       "ladderSelected": "Portaltyp Leiter ausgewählt. Klicke auf den ersten Punkt.",
       "hoveredMissing": "Das Portal unter dem Mauszeiger wurde nicht mehr gefunden.",
-      "hoverDeleteHint": "Token in diesen Bereich bewegen, um automatisch zu teleportieren. Zum Löschen: Mauszeiger auf dem Symbol lassen und Entf drücken. Rechtsklick öffnet die Portalverwaltung.",
+      "hoverDeleteHint": "Ohne kontrolliertes Token: Linksklick wechselt als GM oder Assistant GM zur Zielszene und holt die Gruppe mit. Token in diesen Bereich bewegen, um automatisch zu teleportieren. Zum Löschen: Mauszeiger auf dem Symbol lassen und Entf drücken. Rechtsklick öffnet die Portalverwaltung.",
       "endpointAlreadyUsed": "Hier liegt bereits ein Staircase-Endpunkt. Ein Endpunkt kann nur zu einem einzigen Portalpaar gehören.",
       "partnerUnavailable": "Zielendpunkt ist nicht erreichbar.",
       "portalLocked": "Dieses Portal ist gesperrt.",
@@ -45,7 +45,8 @@
       "operationBusy": "Dieses Portal wird gerade bearbeitet. Bitte wiederhole die Aktion.",
       "updateFailed": "Die Portaleinstellungen konnten nicht gespeichert werden.",
       "lockedStatus": "GESPERRT: Dieses Portal ist für alle Nutzer deaktiviert.",
-      "hiddenStatus": "VERBORGEN: Das Portal-Symbol ist für Spieler ausgeblendet."
+      "hiddenStatus": "VERBORGEN: Das Portal-Symbol ist für Spieler ausgeblendet.",
+      "sceneSwitchFailed": "Die Zielszene konnte nicht aktiviert werden."
     },
     "settings": {
       "markerSize": {

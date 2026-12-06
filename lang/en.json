@@ -36,7 +36,7 @@
       "windowSelected": "Window portal selected. Click the first point.",
       "ladderSelected": "Ladder portal selected. Click the first point.",
       "hoveredMissing": "The portal under the pointer could not be found.",
-      "hoverDeleteHint": "Move a Token into this area to teleport automatically. To delete: keep the pointer over the icon and press Delete. Right-click opens portal management.",
+      "hoverDeleteHint": "With no controlled Token: left-click to activate the destination Scene as GM or Assistant GM and pull the group along. Move a Token into this area to teleport automatically. To delete: keep the pointer over the icon and press Delete. Right-click opens portal management.",
       "endpointAlreadyUsed": "A Staircase endpoint already exists here. Each endpoint can belong to only one portal pair.",
       "partnerUnavailable": "The destination endpoint is unavailable.",
       "portalLocked": "This portal is locked.",
@@ -45,7 +45,8 @@
       "operationBusy": "This portal is already being modified. Please retry.",
       "updateFailed": "The portal settings could not be saved.",
       "lockedStatus": "LOCKED: This portal is disabled for all users.",
-      "hiddenStatus": "HIDDEN: The portal marker is hidden from players."
+      "hiddenStatus": "HIDDEN: The portal marker is hidden from players.",
+      "sceneSwitchFailed": "The destination Scene could not be activated."
     },
     "settings": {
       "markerSize": {

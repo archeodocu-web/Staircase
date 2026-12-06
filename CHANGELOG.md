@@ -1,3 +1,9 @@
+## 3.2.9
+- Added GM and Assistant GM scene navigation: with no controlled Token, left-clicking a Staircase marker activates its paired destination Scene and pulls connected users along.
+- Kept normal Foundry canvas/Token interactions unchanged whenever a Token is controlled or the click is not on a Staircase marker.
+- Preserved right-click portal management and automatic native Region `tokenMoveIn` teleportation.
+- Added German and English hover guidance and an error notification if destination Scene activation fails.
+
 ## 3.2.8
 - Added a client-local portal marker size slider (20–100% in 5% steps), defaulting to 70%.
 - Added subtle zoom compensation: markers grow by at most 10% when zooming out and shrink by at most 10% when zooming in.

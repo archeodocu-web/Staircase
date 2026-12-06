@@ -2,8 +2,8 @@
   "id": "staircase",
   "type": "module",
   "title": "Staircase",
-  "description": "Automatic token teleport zones built on native Foundry V14 Regions, with paired landing zones and GM portal controls.",
-  "version": "3.2.8",
+  "description": "Automatic token teleport zones built on native Foundry VTT V14 Regions, with GM scene navigation from portal markers.",
+  "version": "3.2.9",
   "compatibility": {
     "minimum": "14",
     "verified": "14.369"
