@@ -1,4 +1,4 @@
-# Staircase 3.2.7
+# Staircase 3.2.9
 ### Automatic Portals for Foundry Virtual Tabletop V14
 
 **Module ID:** `staircase`
