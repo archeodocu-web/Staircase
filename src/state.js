@@ -6,6 +6,8 @@ export const state = {
   pending: null,
   markerContainer: null,
   markerSprites: new Map(),
+  pendingSprite: null,
+  lastZoomScale: null,
   markerRefreshGeneration: 0,
   markerTextures: new Map(),
   statusTextures: new Map(),

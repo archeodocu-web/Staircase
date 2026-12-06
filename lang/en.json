@@ -47,6 +47,12 @@
       "lockedStatus": "LOCKED: This portal is disabled for all users.",
       "hiddenStatus": "HIDDEN: The portal marker is hidden from players."
     },
+    "settings": {
+      "markerSize": {
+        "name": "Portal marker size",
+        "hint": "Base size of the visible icons (20–100%). Zooming adjusts the size subtly, capped at ±10%. Affects only the icon, not the teleport region."
+      }
+    },
     "ui": {
       "controls": {
         "group": "Staircase portals",

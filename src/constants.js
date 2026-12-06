@@ -13,6 +13,10 @@ export const MARKER_ICONS = Object.freeze({
   ladder: `modules/${MODULE_ID}/icons/ladder.svg`
 });
 export const DEFAULT_REGION_RADIUS_FACTOR = 0.45;
+export const MARKER_SIZE_SETTING = "markerSize";
+export const DEFAULT_MARKER_SIZE_PERCENT = 70;
+export const MARKER_BASE_SIZE = 46;
+export const MAX_MARKER_ZOOM_ADJUSTMENT = 0.10;
 export const MIN_REGION_RADIUS = 28;
 
 export function localize(key, data) {

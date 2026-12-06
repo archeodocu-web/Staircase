@@ -1,11 +1,33 @@
-import { MODULE_ID } from "./constants.js";
+import {
+  DEFAULT_MARKER_SIZE_PERCENT,
+  MARKER_SIZE_SETTING,
+  MODULE_ID
+} from "./constants.js";
 import { StaircasePlacementLayer } from "./placement-layer.js";
 import { injectStaircaseControls } from "./toolbar.js";
-import { clearPortalHover, clearPortalHoverForRegion, refreshMarkers, registerPortalHoverHotkeys, removeMarkers } from "./overlay.js";
+import {
+  clearPortalHover,
+  clearPortalHoverForRegion,
+  refreshMarkers,
+  registerPortalHoverHotkeys,
+  removeMarkers,
+  updateMarkerZoomScale
+} from "./overlay.js";
 import { migratePortalPairsToAutomaticZones } from "./region-pairs.js";
 import { state } from "./state.js";
 
 Hooks.once("init", () => {
+  game.settings.register(MODULE_ID, MARKER_SIZE_SETTING, {
+    name: "staircase.settings.markerSize.name",
+    hint: "staircase.settings.markerSize.hint",
+    scope: "client",
+    config: true,
+    type: Number,
+    range: { min: 20, max: 100, step: 5 },
+    default: DEFAULT_MARKER_SIZE_PERCENT,
+    onChange: () => updateMarkerZoomScale()
+  });
+
   CONFIG.Canvas.layers.staircase = {
     group: "interface",
     layerClass: StaircasePlacementLayer
@@ -23,6 +45,7 @@ Hooks.once("ready", () => {
 Hooks.on("getSceneControlButtons", injectStaircaseControls);
 
 Hooks.on("canvasReady", () => {
+  updateMarkerZoomScale(canvas.stage?.scale?.x ?? canvas.app?.stage?.scale?.x);
   void refreshMarkers();
   if (state.placementActive || state.pending) {
     state.placementActive = true;
@@ -30,9 +53,14 @@ Hooks.on("canvasReady", () => {
   }
 });
 
+Hooks.on("canvasPan", (_canvas, position) => {
+  updateMarkerZoomScale(position?.scale);
+});
+
 Hooks.on("canvasTearDown", () => {
   clearPortalHover({ refresh: false });
   removeMarkers();
+  state.lastZoomScale = null;
 });
 Hooks.on("createRegion", (region) => {
   if (region?.getFlag?.(MODULE_ID, "managed")) void refreshMarkers();

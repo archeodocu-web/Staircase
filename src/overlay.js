@@ -1,4 +1,15 @@
-import { DEFAULT_PORTAL_TYPE, MARKER_ICONS, STATUS_ICONS, MODULE_ID, PORTAL_TYPES, notify } from "./constants.js";
+import {
+  DEFAULT_MARKER_SIZE_PERCENT,
+  DEFAULT_PORTAL_TYPE,
+  MARKER_BASE_SIZE,
+  MARKER_ICONS,
+  MARKER_SIZE_SETTING,
+  MAX_MARKER_ZOOM_ADJUSTMENT,
+  STATUS_ICONS,
+  MODULE_ID,
+  PORTAL_TYPES,
+  notify
+} from "./constants.js";
 import {
   deleteRegionPair,
   getCurrentRegion,
@@ -12,6 +23,68 @@ import {
   toggleRegionLocked
 } from "./region-pairs.js";
 import { state } from "./state.js";
+
+function markerSizePercent() {
+  try {
+    const value = Number(game.settings.get(MODULE_ID, MARKER_SIZE_SETTING));
+    if (Number.isFinite(value)) return Math.min(100, Math.max(20, value));
+  } catch (_error) {
+    // The setting may not be registered yet during early module initialization.
+  }
+  return DEFAULT_MARKER_SIZE_PERCENT;
+}
+
+function currentZoomScale() {
+  const value = Number(
+    state.lastZoomScale ?? canvas.stage?.scale?.x ?? canvas.app?.stage?.scale?.x ??
+    canvas.dimensions?.scale?.default ?? 1
+  );
+  return Number.isFinite(value) && value > 0 ? value : 1;
+}
+
+function applyMarkerSize(sprite, zoomScale = currentZoomScale()) {
+  if (!sprite || sprite.destroyed) return;
+
+  const referenceZoom = Number(canvas.dimensions?.scale?.default ?? 1);
+  const currentZoom = Number(zoomScale);
+  const rawCompensation = Number.isFinite(referenceZoom) && referenceZoom > 0 &&
+    Number.isFinite(currentZoom) && currentZoom > 0
+    ? referenceZoom / currentZoom
+    : 1;
+  const compensation = Math.min(
+    1 + MAX_MARKER_ZOOM_ADJUSTMENT,
+    Math.max(1 - MAX_MARKER_ZOOM_ADJUSTMENT, rawCompensation)
+  );
+  const size = MARKER_BASE_SIZE * (markerSizePercent() / 100) * compensation;
+
+  sprite.width = size;
+  sprite.height = size;
+  sprite.staircaseBaseScaleX = sprite.scale.x;
+  sprite.staircaseBaseScaleY = sprite.scale.y;
+  if (state.hoveredSprite === sprite) setMarkerHoverScale(sprite, true);
+}
+
+function setMarkerHoverScale(sprite, hovered) {
+  if (!sprite || sprite.destroyed) return;
+  const x = sprite.staircaseBaseScaleX ?? sprite.scale.x;
+  const y = sprite.staircaseBaseScaleY ?? sprite.scale.y;
+  const factor = hovered ? 1.12 : 1;
+  sprite.scale.set(x * factor, y * factor);
+}
+
+/** Update visible markers after a zoom or local marker-size setting change. */
+export function updateMarkerZoomScale(zoomScale) {
+  const nextZoom = Number(zoomScale);
+  if (Number.isFinite(nextZoom) && nextZoom > 0) {
+    const previousZoom = state.lastZoomScale;
+    state.lastZoomScale = nextZoom;
+    // canvasPan also fires during ordinary dragging; only resize when zoom changes.
+    if (Number.isFinite(previousZoom) && Math.abs(previousZoom - nextZoom) < 0.0001) return;
+  }
+  const effectiveZoom = currentZoomScale();
+  for (const sprite of state.markerSprites.values()) applyMarkerSize(sprite, effectiveZoom);
+  if (state.pendingSprite) applyMarkerSize(state.pendingSprite, effectiveZoom);
+}
 
 function portalType(region) {
   const type = getRegionFlag(region, "portalType");
@@ -44,7 +117,7 @@ function clearHoveredPortal(regionUuid = null) {
   const sprite = state.hoveredSprite;
   if (sprite && !sprite.destroyed) {
     sprite.tint = 0xffffff;
-    sprite.scale.set(1);
+    setMarkerHoverScale(sprite, false);
   }
   state.hoveredSprite = null;
   state.hoveredRegionUuid = null;
@@ -62,6 +135,7 @@ function removeContainer() {
   const container = state.markerContainer;
   state.markerContainer = null;
   state.markerSprites = new Map();
+  state.pendingSprite = null;
   destroyContainer(container);
 }
 
@@ -402,7 +476,7 @@ function registerMarkerDomEvents() {
     state.hoveredSprite = hit.sprite;
     state.hoveredRegionUuid = hit.regionUuid;
     hit.sprite.tint = 0xff982e;
-    hit.sprite.scale.set(1.12);
+    setMarkerHoverScale(hit.sprite, true);
     void showPartnerTooltip(hit.regionUuid, event);
   };
 
@@ -448,6 +522,7 @@ export async function refreshMarkers() {
   container.eventMode = "passive";
   container.sortableChildren = true;
   const markerSprites = new Map();
+  let pendingSprite = null;
   const regions = regionsOnScene();
   const validPairs = new Map();
 
@@ -481,12 +556,12 @@ export async function refreshMarkers() {
       }
       const pending = new PIXI.Sprite(texture);
       pending.anchor.set(0.5);
-      pending.width = 46;
-      pending.height = 46;
+      applyMarkerSize(pending);
       pending.position.set(state.pending.x, state.pending.y);
       pending.alpha = 0.55;
       pending.eventMode = "none";
       pending.zIndex = 1;
+      pendingSprite = pending;
       container.addChild(pending);
     } catch (error) {
       if (isObsoleteRefresh(generation, sceneId)) {
@@ -522,8 +597,7 @@ export async function refreshMarkers() {
       if (!current || !isStaircaseRegion(current)) continue;
       const sprite = new PIXI.Sprite(texture);
       sprite.anchor.set(0.5);
-      sprite.width = 46;
-      sprite.height = 46;
+      applyMarkerSize(sprite);
       sprite.position.set(point.x, point.y);
       sprite.alpha = getRegionFlag(current, "disabled") ? 0.48 : 1;
       sprite.label = "Staircase portal";
@@ -557,6 +631,8 @@ export async function refreshMarkers() {
   canvas.controls.addChild(container);
   state.markerContainer = container;
   state.markerSprites = markerSprites;
+  state.pendingSprite = pendingSprite;
+  updateMarkerZoomScale();
   registerMarkerDomEvents();
 
   // Preserve the hover identity across a render replacement only when that
@@ -566,7 +642,7 @@ export async function refreshMarkers() {
     if (replacement) {
       state.hoveredSprite = replacement;
       replacement.tint = 0xff982e;
-      replacement.scale.set(1.12);
+      setMarkerHoverScale(replacement, true);
     } else {
       clearHoveredPortal();
     }

@@ -47,6 +47,12 @@
       "lockedStatus": "GESPERRT: Dieses Portal ist für alle Nutzer deaktiviert.",
       "hiddenStatus": "VERBORGEN: Das Portal-Symbol ist für Spieler ausgeblendet."
     },
+    "settings": {
+      "markerSize": {
+        "name": "Größe der Portal-Symbole",
+        "hint": "Grundgröße der sichtbaren Symbole (20–100 %). Beim Zoomen wird die Größe dezent angepasst, maximal ±10 %. Betrifft nur das Symbol, nicht die Teleportzone."
+      }
+    },
     "ui": {
       "controls": {
         "group": "Staircase-Portale",

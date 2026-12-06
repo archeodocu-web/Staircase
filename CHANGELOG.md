@@ -1,3 +1,9 @@
+## 3.2.8
+- Added a client-local portal marker size slider (20–100% in 5% steps), defaulting to 70%.
+- Added subtle zoom compensation: markers grow by at most 10% when zooming out and shrink by at most 10% when zooming in.
+- Applied the same sizing behavior to the in-progress placement preview and kept GM hover highlighting proportional to the configured size.
+- Kept the underlying teleport Regions and their trigger areas unchanged.
+
 ## 3.2.7
 - Replaced click-to-teleport with Foundry V14 native Region "Teleport Token" behaviors triggered automatically on `tokenMoveIn`.
 - Each trigger teleports to a separate, behavior-free landing Region in the opposite endpoint’s Scene, offset beyond that opposite trigger zone to prevent immediate return teleports.
