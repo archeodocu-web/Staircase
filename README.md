@@ -41,3 +41,5 @@ No unnecessary clicks. Just seamless movement.
 
 <img width="3440" height="1440" alt="grafik" src="https://github.com/user-attachments/assets/e28f3d18-d15c-4ab1-806b-dcf8be13f010" />
 
+<img width="3440" height="1440" alt="grafik" src="https://github.com/user-attachments/assets/be2df7f3-6ec0-44d7-a5ff-1caae800c0e6" />
+
