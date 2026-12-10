@@ -641,15 +641,12 @@ export async function refreshMarkers() {
       destroyContainer(container);
       return;
     }
-    const partner = validPairs.get(region.uuid);
-    if (!partner && !game.user?.isGM) continue;
-    if (getRegionFlag(region, "hidden") && !game.user.isGM) continue;
+    // Marker visibility is controlled only by Staircase's explicit hidden flag.
+    // Do not gate portal icons by token vision/Fog of War: that made valid portal
+    // endpoints disappear independently and could leave only one end visible.
+    if (getRegionFlag(region, "hidden") === true && !game.user.isGM) continue;
     const point = regionPosition(region);
     if (!point) continue;
-    if (!game.user.isGM && canvas.visibility?.testVisibility) {
-      const visible = canvas.visibility.testVisibility(new PIXI.Point(point.x, point.y), { tolerance: 2 });
-      if (!visible) continue;
-    }
 
     try {
       const texture = await getMarkerTexture(portalType(region));

@@ -1,3 +1,8 @@
+## 3.2.10
+- Fixed player portal markers disappearing when an endpoint was outside the current Token vision/Fog of War visibility test. Portal icons are now shown unless the GM explicitly hides the pair through Staircase.
+- Portal endpoints are no longer suppressed for players solely because their partner Region could not be resolved during marker rendering; this prevents a metadata-resolution issue from visually hiding an otherwise visible endpoint.
+- Kept the explicit pair-wide "hide/show for players" flag, native teleport Regions, locks, activation state, and teleport behavior unchanged.
+
 ## 3.2.9
 - Added GM and Assistant GM scene navigation: with no controlled Token, left-clicking a Staircase marker activates its paired destination Scene and pulls connected users along.
 - Kept normal Foundry canvas/Token interactions unchanged whenever a Token is controlled or the click is not on a Staircase marker.
