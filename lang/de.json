@@ -46,7 +46,8 @@
       "updateFailed": "Die Portaleinstellungen konnten nicht gespeichert werden.",
       "lockedStatus": "GESPERRT: Dieses Portal ist für alle Nutzer deaktiviert.",
       "hiddenStatus": "VERBORGEN: Das Portal-Symbol ist für Spieler ausgeblendet.",
-      "sceneSwitchFailed": "Die Zielszene konnte nicht aktiviert werden."
+      "sceneSwitchFailed": "Die Zielszene konnte nicht aktiviert werden.",
+      "noSafeLanding": "Für dieses Portal wurde kein ausreichend großer, wandfreier Landeplatz gefunden. Die Teleportation wurde abgebrochen."
     },
     "settings": {
       "markerSize": {

@@ -16,6 +16,16 @@ import {
 import { migratePortalPairsToAutomaticZones } from "./region-pairs.js";
 import { state } from "./state.js";
 
+let wallLandingRefreshTimer = null;
+function scheduleLandingRefreshAfterWallChange() {
+  if (!game.user?.isGM || game.users?.activeGM?.id !== game.user.id) return;
+  if (wallLandingRefreshTimer !== null) clearTimeout(wallLandingRefreshTimer);
+  wallLandingRefreshTimer = setTimeout(() => {
+    wallLandingRefreshTimer = null;
+    void migratePortalPairsToAutomaticZones();
+  }, 300);
+}
+
 Hooks.once("init", () => {
   game.settings.register(MODULE_ID, MARKER_SIZE_SETTING, {
     name: "staircase.settings.markerSize.name",
@@ -74,5 +84,11 @@ Hooks.on("deleteRegion", (region) => {
     void refreshMarkers();
   }
 });
+
+// Keep automatically managed landing points valid when a GM creates, edits,
+// opens, closes, or deletes movement-blocking walls and doors.
+Hooks.on("createWall", scheduleLandingRefreshAfterWallChange);
+Hooks.on("updateWall", scheduleLandingRefreshAfterWallChange);
+Hooks.on("deleteWall", scheduleLandingRefreshAfterWallChange);
 
 console.info(`Staircase | Module ${MODULE_ID} loaded.`);

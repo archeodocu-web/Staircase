@@ -46,7 +46,8 @@
       "updateFailed": "The portal settings could not be saved.",
       "lockedStatus": "LOCKED: This portal is disabled for all users.",
       "hiddenStatus": "HIDDEN: The portal marker is hidden from players.",
-      "sceneSwitchFailed": "The destination Scene could not be activated."
+      "sceneSwitchFailed": "The destination Scene could not be activated.",
+      "noSafeLanding": "No large enough wall-free landing position was found for this portal. Teleportation was cancelled."
     },
     "settings": {
       "markerSize": {

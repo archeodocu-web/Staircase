@@ -7,9 +7,10 @@ import {
   resolvePortalPair
 } from "./region-pairs.js";
 import { state } from "./state.js";
+import { findSafeLandingPoint, safeLandingRegionRadius } from "./wall-placement.js";
 
 const OWNERSHIP_OWNER = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
-const TELEPORT_OPTIONS = Object.freeze({ placement: "center", snap: true, pan: false });
+const TELEPORT_OPTIONS = Object.freeze({ placement: "center", snap: false, pan: false });
 
 /** Foundry's elected active GM (prefers a non-assistant GM). */
 function activeGm() {
@@ -132,23 +133,23 @@ async function teleportWithRegionApi(targetRegion, tokens) {
  * or cross-Scene moves: it only repairs an in-place token move if the native
  * Region API rejects the GM's local same-Scene operation.
  */
-async function moveSameSceneAsGm(targetRegion, tokens, cause) {
+async function moveSameSceneAsGm(targetRegion, tokens, safePoint, cause) {
   const scene = targetRegion.parent;
-  const point = regionPosition(targetRegion);
-  if (!game.user?.isGM || !scene || !point || tokens.some((token) => token.parent?.id !== scene.id)) {
+  if (!game.user?.isGM || !scene || !safePoint || tokens.some((token) => token.parent?.id !== scene.id)) {
     throw cause;
   }
 
   const gridSize = Number(scene.grid?.size) || 100;
   const updates = tokens.map((token) => ({
     _id: token.id,
-    x: Math.round(point.x - (Number(token.width) || 1) * gridSize / 2),
-    y: Math.round(point.y - (Number(token.height) || 1) * gridSize / 2)
+    x: safePoint.x - (Number(token.width) || 1) * gridSize / 2,
+    y: safePoint.y - (Number(token.height) || 1) * gridSize / 2
   }));
 
-  console.warn("Staircase | Native same-Scene Region teleport failed for the GM; applying a same-Scene Token position fallback.", {
+  console.warn("Staircase | Native same-Scene Region teleport failed for the GM; applying a wall-checked same-Scene Token position fallback.", {
     sceneId: scene.id,
     targetRegionUuid: targetRegion.uuid,
+    safePoint,
     tokenIds: tokens.map((token) => token.id),
     error: String(cause?.message ?? cause)
   });
@@ -184,21 +185,48 @@ function sameSceneTokensAreInsideTarget(targetRegion, moved) {
   return true;
 }
 
+async function createSafeTeleportRegion(targetRegion, safePoint, tokens) {
+  if (typeof targetRegion?.clone !== "function") {
+    throw new Error("Foundry cannot create an ephemeral safe landing Region.");
+  }
+  const region = await targetRegion.clone({
+    name: `${targetRegion.name} – Staircase Safe Landing`,
+    shapes: [{
+      type: "circle",
+      x: safePoint.x,
+      y: safePoint.y,
+      radius: safeLandingRegionRadius(targetRegion.parent, tokens),
+      gridBased: false
+    }],
+    hidden: false,
+    displayMeasurements: false
+  }, { parent: targetRegion.parent });
+  if (!region?.teleportTokens) throw new Error("Foundry did not create the temporary safe landing Region.");
+  return region;
+}
+
 async function teleportTokenSet(targetRegion, tokens, { allowSameSceneGmFallback = false } = {}) {
   const sameScene = tokens.every((token) => token.parent?.id === targetRegion.parent?.id);
+  const levelId = getRegionFlag(targetRegion, "levelId");
+  const origin = regionPosition(targetRegion);
+  const safePoint = findSafeLandingPoint(targetRegion.parent, origin, tokens, levelId);
+  if (!safePoint) throw new Error("STAIRCASE_NO_SAFE_LANDING_POINT");
+  const safeRegion = await createSafeTeleportRegion(targetRegion, safePoint, tokens);
+
   try {
-    const moved = await teleportWithRegionApi(targetRegion, tokens);
-    if (allowSameSceneGmFallback && sameScene && game.user?.isGM && !sameSceneTokensAreInsideTarget(targetRegion, moved)) {
+    const moved = await teleportWithRegionApi(safeRegion, tokens);
+    if (allowSameSceneGmFallback && sameScene && game.user?.isGM && !sameSceneTokensAreInsideTarget(safeRegion, moved)) {
       return await moveSameSceneAsGm(
         targetRegion,
         tokens.map((token) => targetRegion.parent.tokens.get(token.id) ?? token),
-        new Error("Foundry resolved the Region teleport but the Token did not arrive inside the destination Region.")
+        safePoint,
+        new Error("Foundry resolved the Region teleport but the Token did not arrive inside the wall-checked landing Region.")
       );
     }
     return moved;
   } catch (error) {
     if (allowSameSceneGmFallback && sameScene && game.user?.isGM) {
-      return await moveSameSceneAsGm(targetRegion, tokens, error);
+      return await moveSameSceneAsGm(targetRegion, tokens, safePoint, error);
     }
     throw error;
   }
@@ -296,7 +324,7 @@ async function teleportAsGM(message) {
     });
     sendTeleportResult(requestId, requesterId, {
       ok: false,
-      reason: "failed",
+      reason: error?.message === "STAIRCASE_NO_SAFE_LANDING_POINT" ? "noSafeLanding" : "failed",
       error: String(error?.message ?? error)
     });
   }
@@ -319,7 +347,8 @@ async function handleSocketMessage(message) {
     if (message.reason === "locked") notify("warn", "messages.portalLocked");
     else if (message.reason === "paused") notify("warn", "messages.paused");
     else if (message.reason === "permission") notify("error", "messages.permission");
-    else notify("error", message.error || "messages.teleportFailed");
+    else if (message.reason === "noSafeLanding") notify("warn", "messages.noSafeLanding");
+    else notify("error", "messages.teleportFailed");
     console.warn("Staircase | Cross-Scene teleport request was rejected.", message);
     return;
   }
@@ -503,6 +532,7 @@ export async function teleportFromMarker(sourceRegionOrUuid) {
     }, 15000);
   } catch (error) {
     console.error("Staircase | Teleport execution failed.", error);
-    notify("error", "messages.teleportFailed");
+    if (error?.message === "STAIRCASE_NO_SAFE_LANDING_POINT") notify("warn", "messages.noSafeLanding");
+    else notify("error", "messages.teleportFailed");
   }
 }

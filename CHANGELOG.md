@@ -1,3 +1,9 @@
+## 3.2.11
+- Added automatic wall-aware landing-point selection for both marker-click and native Region teleports.
+- Landing placement checks the full Token footprint against movement-blocking Walls and closed Doors, and ignores walls that do not restrict movement.
+- Existing automatic landing Regions are recalculated after wall creation, edits, door-state changes, and wall deletion.
+- Teleports are cancelled with a clear message when no safe landing point can be found; the module no longer intentionally falls back to a wall-obstructed point.
+
 ## 3.2.10
 - Fixed player portal markers disappearing when an endpoint was outside the current Token vision/Fog of War visibility test. Portal icons are now shown unless the GM explicitly hides the pair through Staircase.
 - Portal endpoints are no longer suppressed for players solely because their partner Region could not be resolved during marker rendering; this prevents a metadata-resolution issue from visually hiding an otherwise visible endpoint.

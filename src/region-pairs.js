@@ -5,6 +5,7 @@ import {
   DEFAULT_PORTAL_TYPE,
   PORTAL_TYPES
 } from "./constants.js";
+import { findSafeLandingPoint, maximumWorldTokenFootprint } from "./wall-placement.js";
 
 const activePairOperations = new Set();
 
@@ -333,10 +334,32 @@ async function ensureEndpointAutomation(sourceRegion, destinationEndpoint) {
     await Promise.allSettled(obsoleteLandings.map((candidate) => candidate.delete()));
   }
 
+  const safePoint = findSafeLandingPoint(
+    destinationScene,
+    destinationPoint,
+    maximumWorldTokenFootprint(),
+    destinationLevelId
+  );
+  if (!safePoint) {
+    const existingBehavior = managedTeleportBehavior(sourceRegion);
+    if (existingBehavior && !existingBehavior.disabled) {
+      await existingBehavior.update({ disabled: true });
+    }
+    throw new Error("STAIRCASE_NO_SAFE_LANDING_POINT");
+  }
+  const point = { ...safePoint, levelId: destinationLevelId };
+
   if (!landing) {
-    const point = landingPointFor({ ...destinationPoint, levelId: destinationLevelId }, destinationScene);
     const data = landingRegionData({ point, pairId, scene: destinationScene, sourceRegionUuid: sourceRegion.uuid });
     landing = await createOnScene(destinationScene, data);
+  } else {
+    // Recalculate existing landing zones as well: wall edits, closed doors,
+    // and portal moves must not leave the stored landing point inside a wall.
+    await landing.update({
+      shapes: [{ type: "circle", x: point.x, y: point.y, radius: landingRadius(destinationScene), gridBased: false }],
+      "flags.staircase.x": point.x,
+      "flags.staircase.y": point.y
+    });
   }
 
   const regionLayerVisibility = CONST.REGION_VISIBILITY?.LAYER ?? 0;
