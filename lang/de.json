@@ -61,6 +61,7 @@
         "place": "Zwei Kartenpunkte verbinden"
       },
       "tools": {
+        "select": "Portale auswählen",
         "stairs": "Treppe platzieren",
         "door": "Türportal platzieren",
         "window": "Fensterportal platzieren",

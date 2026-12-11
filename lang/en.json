@@ -61,6 +61,7 @@
         "place": "Connect two map points"
       },
       "tools": {
+        "select": "Select portals",
         "stairs": "Place stair portal",
         "door": "Place door portal",
         "window": "Place window portal",

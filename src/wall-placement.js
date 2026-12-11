@@ -76,30 +76,6 @@ function segmentIntersectsRectangle(x1, y1, x2, y2, rect) {
   return true;
 }
 
-function segmentCrossesWall(origin, destination, wall) {
-  const c = wall?.c ?? wall?._source?.c;
-  if (!Array.isArray(c) || c.length < 4) return false;
-
-  const [x1, y1, x2, y2] = c.map(Number);
-  if (![x1, y1, x2, y2].every(Number.isFinite)) return false;
-
-  const rx = destination.x - origin.x;
-  const ry = destination.y - origin.y;
-  const sx = x2 - x1;
-  const sy = y2 - y1;
-  const denominator = rx * sy - ry * sx;
-  const qpx = x1 - origin.x;
-  const qpy = y1 - origin.y;
-
-  if (Math.abs(denominator) < 1e-9) return false;
-  const t = (qpx * sy - qpy * sx) / denominator;
-  const u = (qpx * ry - qpy * rx) / denominator;
-  // Ignore contact at the portal's own origin. This permits portal markers
-  // to be placed directly in a doorway while rejecting walls crossed farther
-  // along the landing path.
-  return t > 0.06 && t < 0.98 && u >= -1e-6 && u <= 1 + 1e-6;
-}
-
 function sceneBounds(scene) {
   const width = Number(scene?.width ?? scene?.dimensions?.sceneWidth ?? scene?.dimensions?.width);
   const height = Number(scene?.height ?? scene?.dimensions?.sceneHeight ?? scene?.dimensions?.height);
@@ -109,7 +85,7 @@ function sceneBounds(scene) {
   };
 }
 
-function candidateIsSafe(origin, candidate, footprint, walls, levelId, clearance, bounds) {
+function candidateIsSafe(candidate, footprint, walls, levelId, clearance, bounds) {
   const halfWidth = footprint.width / 2 + clearance;
   const halfHeight = footprint.height / 2 + clearance;
 
@@ -130,8 +106,10 @@ function candidateIsSafe(origin, candidate, footprint, walls, levelId, clearance
     const [x1, y1, x2, y2] = c.map(Number);
     if (![x1, y1, x2, y2].every(Number.isFinite)) continue;
 
+    // Teleportation does not require a walkable path from the portal to the
+    // landing point. Only reject a candidate when the Token's actual footprint
+    // overlaps a movement-blocking wall.
     if (segmentIntersectsRectangle(x1, y1, x2, y2, rect)) return false;
-    if (segmentCrossesWall(origin, candidate, wall)) return false;
   }
   return true;
 }
@@ -139,9 +117,8 @@ function candidateIsSafe(origin, candidate, footprint, walls, levelId, clearance
 /**
  * Find a landing point close to a portal endpoint without placing the Token
  * footprint over a movement-blocking wall. The preferred direction remains
- * biased toward the Scene centre, but a candidate is accepted only when its
- * full Token footprint is clear and the path from the portal does not cross
- * another blocking wall.
+ * biased toward the Scene centre. Because arrival is a teleport, the path from
+ * the portal to the landing point is deliberately not checked for wall crossings.
  */
 export function findSafeLandingPoint(scene, origin, tokens, levelId = null) {
   if (!scene || !Number.isFinite(origin?.x) || !Number.isFinite(origin?.y)) return null;
@@ -174,7 +151,7 @@ export function findSafeLandingPoint(scene, origin, tokens, levelId = null) {
         x: origin.x + Math.cos(direction.angle) * radius,
         y: origin.y + Math.sin(direction.angle) * radius
       };
-      if (candidateIsSafe(origin, candidate, footprint, walls, levelId, clearance, bounds)) {
+      if (candidateIsSafe(candidate, footprint, walls, levelId, clearance, bounds)) {
         return { ...candidate, levelId: levelId ?? null };
       }
     }

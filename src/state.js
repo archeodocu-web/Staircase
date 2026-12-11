@@ -1,7 +1,7 @@
 export const state = {
   placementActive: false,
   creatingPair: false,
-  activeTool: "stairs",
+  activeTool: "select",
   portalType: "stairs",
   pending: null,
   markerContainer: null,

@@ -41,6 +41,21 @@ async function restoreTokenControls() {
   (canvas?.getCollectionLayer?.("Token") ?? canvas?.tokens ?? null)?.activate?.();
 }
 
+async function restoreStaircaseSelectTool() {
+  try {
+    // Keep the module's own control group active after placing a pair. The
+    // select tool is non-placement mode; portal hover and management remain
+    // available without switching the UI to Foundry's Token controls.
+    if (typeof ui?.controls?.activate === "function") {
+      await ui.controls.activate({ control: "staircase", tool: "select" });
+      return;
+    }
+  } catch (error) {
+    console.warn("Staircase | Could not activate its own Select tool through SceneControls.", error);
+  }
+  if (canvas?.ready && canvas.staircase) canvas.staircase.activate({ tool: "select" });
+}
+
 function activatePlacementLayer() {
   rememberReturnLayer();
   state.placementActive = true;
@@ -48,8 +63,12 @@ function activatePlacementLayer() {
 }
 
 /** Stop capturing map clicks after exactly two endpoints have been placed. */
-export async function finishPlacementMode({ returnToTokens = false } = {}) {
+export async function finishPlacementMode({ returnToTokens = false, returnToSelect = false } = {}) {
   state.placementActive = false;
+  if (returnToSelect) {
+    await restoreStaircaseSelectTool();
+    return;
+  }
   canvas?.staircase?.deactivate();
   if (returnToTokens) {
     state.returnLayerName = null;
@@ -72,6 +91,18 @@ export function setPlacementActive(active) {
 }
 
 export function setPlacementTool(toolName) {
+  if (toolName === "select") {
+    rememberReturnLayer();
+    const hadPending = Boolean(state.pending);
+    state.pending = null;
+    state.activeTool = "select";
+    state.placementActive = false;
+    if (canvas?.ready && canvas.staircase) canvas.staircase.activate({ tool: "select" });
+    if (hadPending) notify("info", "messages.pendingCancelled");
+    void refreshMarkers();
+    return;
+  }
+
   if (!VALID_PORTAL_TYPES.has(toolName)) return;
   if (state.pending && state.pending.portalType !== toolName) {
     state.pending = null;
@@ -164,10 +195,10 @@ export async function placeEndpoint(point) {
     return;
   }
 
-  // A pair always has exactly two endpoints. Unlock the layer, exit placement
-  // mode, and switch the Scene Controls UI back to Tokens to prevent chaining.
+  // A pair always has exactly two endpoints. Exit placement mode and return
+  // to Staircase's own Select tool rather than switching to Tokens/select.
   state.creatingPair = false;
-  await finishPlacementMode({ returnToTokens: true });
+  await finishPlacementMode({ returnToSelect: true });
   notify("info", "messages.pairCreated");
   try { await refreshMarkers(); }
   catch (error) { console.error("Staircase | Portal pair exists, but marker refresh failed.", error); }

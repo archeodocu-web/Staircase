@@ -1,3 +1,7 @@
+## 3.2.12
+- Fixed over-restrictive wall detection during portal creation: the landing Token footprint must be clear of movement-blocking walls, but the imaginary path from the portal to the landing point no longer needs to be walkable. This is especially important when connecting different Scenes.
+- Added a dedicated Staircase Select tool for portal-marker hover and management. After a portal pair is created, Staircase now returns to its own Select tool instead of switching the Scene Controls to Tokens/select.
+
 ## 3.2.11
 - Added automatic wall-aware landing-point selection for both marker-click and native Region teleports.
 - Landing placement checks the full Token footprint against movement-blocking Walls and closed Doors, and ignores walls that do not restrict movement.
