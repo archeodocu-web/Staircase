@@ -175,8 +175,10 @@ export async function placeEndpoint(point) {
   // of another pair during asynchronous Region creation.
   state.pending = null;
   state.creatingPair = true;
+  let automationReady = true;
   try {
-    await createRegionPair(first, second, first.portalType ?? state.portalType);
+    const createdPair = await createRegionPair(first, second, first.portalType ?? state.portalType);
+    automationReady = Boolean(createdPair?.automationReady);
   } catch (error) {
     console.error("Staircase | Could not create the portal pair.", error);
     state.creatingPair = false;
@@ -200,6 +202,7 @@ export async function placeEndpoint(point) {
   state.creatingPair = false;
   await finishPlacementMode({ returnToSelect: true });
   notify("info", "messages.pairCreated");
+  if (!automationReady) notify("warn", "messages.pairCreatedLandingWarning");
   try { await refreshMarkers(); }
   catch (error) { console.error("Staircase | Portal pair exists, but marker refresh failed.", error); }
 }

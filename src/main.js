@@ -16,14 +16,20 @@ import {
 import { migratePortalPairsToAutomaticZones } from "./region-pairs.js";
 import { state } from "./state.js";
 
-let wallLandingRefreshTimer = null;
-function scheduleLandingRefreshAfterWallChange() {
+let landingRefreshTimer = null;
+function scheduleLandingRefresh() {
   if (!game.user?.isGM || game.users?.activeGM?.id !== game.user.id) return;
-  if (wallLandingRefreshTimer !== null) clearTimeout(wallLandingRefreshTimer);
-  wallLandingRefreshTimer = setTimeout(() => {
-    wallLandingRefreshTimer = null;
+  if (landingRefreshTimer !== null) clearTimeout(landingRefreshTimer);
+  landingRefreshTimer = setTimeout(() => {
+    landingRefreshTimer = null;
     void migratePortalPairsToAutomaticZones();
   }, 300);
+}
+
+function scheduleLandingRefreshAfterTokenFootprintChange(_token, changes = {}) {
+  if (["width", "height", "rotation"].some((key) => Object.hasOwn(changes, key))) {
+    scheduleLandingRefresh();
+  }
 }
 
 Hooks.once("init", () => {
@@ -85,10 +91,13 @@ Hooks.on("deleteRegion", (region) => {
   }
 });
 
-// Keep automatically managed landing points valid when a GM creates, edits,
-// opens, closes, or deletes movement-blocking walls and doors.
-Hooks.on("createWall", scheduleLandingRefreshAfterWallChange);
-Hooks.on("updateWall", scheduleLandingRefreshAfterWallChange);
-Hooks.on("deleteWall", scheduleLandingRefreshAfterWallChange);
+// Keep automatically managed landing points valid when movement-blocking
+// Walls/Doors change or when the Tokens entering an endpoint change footprint.
+Hooks.on("createWall", scheduleLandingRefresh);
+Hooks.on("updateWall", scheduleLandingRefresh);
+Hooks.on("deleteWall", scheduleLandingRefresh);
+Hooks.on("createToken", scheduleLandingRefresh);
+Hooks.on("deleteToken", scheduleLandingRefresh);
+Hooks.on("updateToken", scheduleLandingRefreshAfterTokenFootprintChange);
 
 console.info(`Staircase | Module ${MODULE_ID} loaded.`);

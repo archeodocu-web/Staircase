@@ -26,8 +26,11 @@ export class StaircasePlacementLayer extends foundry.canvas.layers.InteractionLa
 
   _onClickRight(event) {
     if (!state.placementActive) return;
+    // Right-click is used for canvas context actions in Foundry. While Staircase
+    // captures portal placement, consume it without cancelling the pending
+    // endpoint or leaving placement mode.
     event.stopPropagation();
-    cancelPending();
+    event.preventDefault?.();
   }
 
   _onDismissKey(event) {

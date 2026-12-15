@@ -1,4 +1,4 @@
-# Staircase 3.2.9
+# Staircase 3.2.14
 ### Automatic Portals for Foundry Virtual Tabletop V14
 
 **Module ID:** `staircase`
@@ -26,7 +26,7 @@ No clicking portal icons, selecting tokens, or manually activating teleportation
 2. Back up your world and existing `Data/modules/staircase` folder.
 3. Completely remove the old `staircase` folder. Do not merge files.
 4. Extract the ZIP and copy the new `staircase` folder into `Data/modules/`.
-5. Verify that `Data/modules/staircase/module.json` exists and reports version 3.2.7.
+5. Verify that `Data/modules/staircase/module.json` exists and reports version 3.2.14.
 6. Start Foundry VTT V14 and enable Staircase under Add-on Modules.
 7. Open your world as GM and allow the one-time portal migration to finish.
 8. Keep the original **Stairways** module disabled and leave its files untouched.

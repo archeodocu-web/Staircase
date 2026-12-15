@@ -5,7 +5,7 @@ import {
   DEFAULT_PORTAL_TYPE,
   PORTAL_TYPES
 } from "./constants.js";
-import { findSafeLandingPoint, maximumWorldTokenFootprint } from "./wall-placement.js";
+import { adaptivePortalRadius, findSafeLandingPoint, safeLandingRegionRadius } from "./wall-placement.js";
 
 const activePairOperations = new Set();
 
@@ -107,13 +107,14 @@ export function findOccupiedPortalEndpoint(point) {
   }) ?? null;
 }
 
-export function getRadius(scene) {
+export function getRadius(scene, point = null) {
+  if (point) return adaptivePortalRadius(scene, point, point.levelId ?? null);
   const gridSize = Number(scene?.grid?.size) || 100;
   return Math.max(MIN_REGION_RADIUS, gridSize * DEFAULT_REGION_RADIUS_FACTOR);
 }
 
 function regionData({ name, point, pairId, scene, partnerSceneId, portalType }) {
-  const radius = getRadius(scene);
+  const radius = getRadius(scene, point);
   const flags = {
     [MODULE_ID]: {
       managed: true,
@@ -154,78 +155,8 @@ function regionData({ name, point, pairId, scene, partnerSceneId, portalType }) 
   return data;
 }
 
-function largestTokenHalfDiagonal(scene) {
-  const gridSize = Number(scene?.grid?.size) || 100;
-  // A Token arriving from another Scene may be larger than every Token
-  // currently placed on this destination Scene. Size the landing zone against
-  // the largest Token in the world, expressed in the destination grid units.
-  const tokens = game.scenes.contents.flatMap((item) => item.tokens?.contents ?? []);
-  const extents = tokens.map((token) => {
-    const width = Math.max(1, Number(token.width) || 1);
-    const height = Math.max(1, Number(token.height) || 1);
-    return Math.hypot(width * gridSize, height * gridSize) / 2;
-  });
-  return Math.max(gridSize * Math.SQRT1_2 / 2, ...extents);
-}
-
-function landingRadius(scene) {
-  const gridSize = Number(scene?.grid?.size) || 100;
-  // Big enough for the largest Token on the destination Scene to fit when
-  // Foundry's native Teleport Token behavior places it at the center.
-  return largestTokenHalfDiagonal(scene) + gridSize * 0.12;
-}
-
-function landingPointFor(point, scene) {
-  const gridSize = Number(scene?.grid?.size) || 100;
-  const distance = getRadius(scene) + landingRadius(scene) + gridSize * 0.35;
-  const width = Number(scene?.width ?? scene?.dimensions?.sceneWidth ?? 0);
-  const height = Number(scene?.height ?? scene?.dimensions?.sceneHeight ?? 0);
-  const centerX = width > 0 ? width / 2 : point.x + distance;
-  const centerY = height > 0 ? height / 2 : point.y;
-  let towardX = centerX - point.x;
-  let towardY = centerY - point.y;
-  const magnitude = Math.hypot(towardX, towardY);
-  if (magnitude < 0.001) {
-    towardX = 1;
-    towardY = 0;
-  } else {
-    towardX /= magnitude;
-    towardY /= magnitude;
-  }
-
-  const diagonal = Math.SQRT1_2;
-  const candidates = [
-    [1, 0], [diagonal, diagonal], [0, 1], [-diagonal, diagonal],
-    [-1, 0], [-diagonal, -diagonal], [0, -1], [diagonal, -diagonal]
-  ];
-  const margin = landingRadius(scene) + gridSize * 0.15;
-  const valid = candidates.filter(([dx, dy]) => {
-    const x = point.x + dx * distance;
-    const y = point.y + dy * distance;
-    return !(width > 0 && (x < margin || x > width - margin))
-      && !(height > 0 && (y < margin || y > height - margin));
-  });
-  const pool = valid.length ? valid : candidates;
-  pool.sort((a, b) => (b[0] * towardX + b[1] * towardY) - (a[0] * towardX + a[1] * towardY));
-  const [dx, dy] = pool[0];
-  let x = point.x + dx * distance;
-  let y = point.y + dy * distance;
-  // Keep the landing shape and Token footprint on the Scene whenever the map
-  // dimensions are available. If the scene is unusually small, clamp to its
-  // nearest legal interior point instead of writing an off-canvas Region.
-  if (width > 0) {
-    const insetX = Math.min(margin, width / 2);
-    x = Math.max(insetX, Math.min(width - insetX, x));
-  }
-  if (height > 0) {
-    const insetY = Math.min(margin, height / 2);
-    y = Math.max(insetY, Math.min(height - insetY, y));
-  }
-  return { x, y, levelId: point.levelId ?? null };
-}
-
 function landingRegionData({ point, pairId, scene, sourceRegionUuid }) {
-  const radius = landingRadius(scene);
+  const radius = safeLandingRegionRadius(scene, point, point.levelId ?? null);
   const flags = {
     [MODULE_ID]: {
       managed: false,
@@ -334,39 +265,80 @@ async function ensureEndpointAutomation(sourceRegion, destinationEndpoint) {
     await Promise.allSettled(obsoleteLandings.map((candidate) => candidate.delete()));
   }
 
+  // Pair creation must not depend on the largest Token currently present in
+  // the source Scene. The landing marker is a compact target point; actual
+  // Tokens are checked again at teleport time using their own dimensions.
+  const landingProbeTokens = [{ width: 1, height: 1, rotation: 0 }];
   const safePoint = findSafeLandingPoint(
     destinationScene,
     destinationPoint,
-    maximumWorldTokenFootprint(),
+    landingProbeTokens,
     destinationLevelId
   );
+  const regionLayerVisibility = CONST.REGION_VISIBILITY?.LAYER ?? 0;
+  const sourceLevelId = getRegionFlag(sourceRegion, "levelId");
+  const sourcePoint = regionPosition(sourceRegion);
+  const triggerShape = {
+    type: "circle",
+    x: sourcePoint.x,
+    y: sourcePoint.y,
+    radius: adaptivePortalRadius(sourceScene, sourcePoint, sourceLevelId),
+    gridBased: false
+  };
   if (!safePoint) {
+    await sourceRegion.update({
+      hidden: false,
+      visibility: regionLayerVisibility,
+      shapes: [triggerShape]
+    });
+    // A portal endpoint is still a valid user placement even when the map has
+    // no reachable landing pocket. Preserve the trigger Region and report the
+    // missing direction rather than rolling back both portal endpoints.
     const existingBehavior = managedTeleportBehavior(sourceRegion);
     if (existingBehavior && !existingBehavior.disabled) {
       await existingBehavior.update({ disabled: true });
     }
-    throw new Error("STAIRCASE_NO_SAFE_LANDING_POINT");
+    console.warn("Staircase | No wall-reachable landing pocket exists for this endpoint; the portal pair itself will remain placed.", {
+      pairId,
+      sourceRegionUuid: sourceRegion.uuid,
+      destinationEndpointUuid: destinationEndpoint.uuid,
+      destinationSceneId: destinationScene.id,
+      destinationPoint
+    });
+    return null;
+  }
+  if (safePoint.footprintFit === false) {
+    console.warn("Staircase | Using a compact wall-clear landing center because the full 1x1 Token footprint does not fit nearby.", {
+      pairId,
+      sourceRegionUuid: sourceRegion.uuid,
+      destinationEndpointUuid: destinationEndpoint.uuid,
+      safePoint
+    });
   }
   const point = { ...safePoint, levelId: destinationLevelId };
 
   if (!landing) {
-    const data = landingRegionData({ point, pairId, scene: destinationScene, sourceRegionUuid: sourceRegion.uuid });
+    const data = landingRegionData({
+      point, pairId, scene: destinationScene, sourceRegionUuid: sourceRegion.uuid
+    });
     landing = await createOnScene(destinationScene, data);
   } else {
     // Recalculate existing landing zones as well: wall edits, closed doors,
     // and portal moves must not leave the stored landing point inside a wall.
     await landing.update({
-      shapes: [{ type: "circle", x: point.x, y: point.y, radius: landingRadius(destinationScene), gridBased: false }],
+      shapes: [{
+        type: "circle", x: point.x, y: point.y,
+        radius: safeLandingRegionRadius(destinationScene, point, destinationLevelId), gridBased: false
+      }],
       "flags.staircase.x": point.x,
       "flags.staircase.y": point.y
     });
   }
 
-  const regionLayerVisibility = CONST.REGION_VISIBILITY?.LAYER ?? 0;
-  const sourceLevelId = getRegionFlag(sourceRegion, "levelId");
   const sourceUpdate = {
     hidden: false,
     visibility: regionLayerVisibility,
+    shapes: [triggerShape],
     "flags.staircase.role": "trigger",
     "flags.staircase.landingUuid": landing.uuid
   };
@@ -457,19 +429,30 @@ export async function createRegionPair(firstPoint, secondPoint, portalType = DEF
       secondRegion.update({ "flags.staircase.partnerUuid": firstRegion.uuid })
     ]);
 
-    [firstLanding, secondLanding] = await Promise.all([
+    const automationResults = await Promise.allSettled([
       ensureEndpointAutomation(getCurrentRegion(firstRegion.uuid), getCurrentRegion(secondRegion.uuid)),
       ensureEndpointAutomation(getCurrentRegion(secondRegion.uuid), getCurrentRegion(firstRegion.uuid))
     ]);
+    [firstLanding, secondLanding] = automationResults.map((result) =>
+      result.status === "fulfilled" ? result.value : null
+    );
 
     const linkedFirst = getCurrentRegion(firstRegion.uuid);
     const linkedSecond = getCurrentRegion(secondRegion.uuid);
-    const firstBehavior = managedTeleportBehavior(linkedFirst);
-    const secondBehavior = managedTeleportBehavior(linkedSecond);
-    if (!linkedFirst || !linkedSecond || !firstLanding || !secondLanding || !firstBehavior || !secondBehavior ||
+    if (!linkedFirst || !linkedSecond ||
         getRegionFlag(linkedFirst, "partnerUuid") !== linkedSecond.uuid ||
         getRegionFlag(linkedSecond, "partnerUuid") !== linkedFirst.uuid) {
       throw new Error("STAIRCASE_REGION_LINK_FAILED");
+    }
+
+    for (const [index, result] of automationResults.entries()) {
+      if (result.status === "rejected") {
+        console.error("Staircase | Portal endpoints were saved, but one automatic landing direction could not be configured.", {
+          pairId,
+          direction: index === 0 ? "first-to-second" : "second-to-first",
+          error: result.reason
+        });
+      }
     }
   } catch (error) {
     await removeCreatedRegions([firstRegion, secondRegion, firstLanding, secondLanding]);
@@ -479,7 +462,8 @@ export async function createRegionPair(firstPoint, secondPoint, portalType = DEF
   return {
     pairId,
     firstRegion: getCurrentRegion(firstRegion.uuid),
-    secondRegion: getCurrentRegion(secondRegion.uuid)
+    secondRegion: getCurrentRegion(secondRegion.uuid),
+    automationReady: Boolean(firstLanding && secondLanding)
   };
 }
 

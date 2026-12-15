@@ -1,3 +1,24 @@
+## 3.2.15
+- Portal trigger Regions now shrink to the measured free space around the user-selected point; tight corridors and doorways no longer reject endpoint placement.
+- Landing Regions are compact center targets whose radius adapts to nearby movement-blocking walls and Scene edges.
+- Landing selection first attempts the full Token footprint, then falls back to a compact wall-clear landing center on the same side of blocking walls rather than failing solely because the corridor is narrower than the Token.
+- Initial landing setup no longer uses every Token in the source Scene as a placement constraint; the actual entering Token dimensions are checked again at teleport time.
+- Portal endpoint creation is preserved when a direction has no reachable landing pocket; it no longer rolls back both endpoints solely because landing automation could not be configured.
+- Right-click during portal placement is consumed without cancelling the pending first point or exiting placement mode.
+
+## 3.2.14
+- Replaced the previous landing-point check with two explicit modes: a fast direct placement when the destination Level has no movement-blocking walls, and a wall-aware search when such walls exist.
+- Added a 30px clearance beyond the destination trigger and full landing Region footprint, preventing the landing Region from overlapping the trigger and immediately teleporting back.
+- Wall-aware placement now checks both the complete Token footprint and the straight portal-to-landing segment, so it cannot select a clear point across a blocking wall.
+- Non-movement walls and open doors do not activate the wall-aware search; Scene-edge fallback uses the same clearance and wall checks.
+
+## 3.2.13
+- Fixed safe landing selection using only the Tokens that can enter through the paired source Scene; unrelated oversized Tokens elsewhere in the world no longer prevent portal creation.
+- Expanded landing-point search across the bounded destination Scene and added a nearest-safe-point fallback for edge placements and irregular wall layouts.
+- Recalculate landing Regions when Tokens are created, deleted, or resized in a portal's source Scene, so future arrivals use the correct footprint.
+- Kept movement-blocking Wall and closed Door footprint checks; the path between the portal and landing point remains intentionally unchecked because teleportation does not traverse it.
+- Preserved the existing Foundry module manifest structure and module ID; only the version is incremented.
+
 ## 3.2.12
 - Fixed over-restrictive wall detection during portal creation: the landing Token footprint must be clear of movement-blocking walls, but the imaginary path from the portal to the landing point no longer needs to be walkable. This is especially important when connecting different Scenes.
 - Added a dedicated Staircase Select tool for portal-marker hover and management. After a portal pair is created, Staircase now returns to its own Select tool instead of switching the Scene Controls to Tokens/select.

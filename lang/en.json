@@ -5,7 +5,7 @@
       "onlyGM": "Only the GM can create Staircase portals.",
       "firstPlaced": "First portal point placed. Click a second point on this or another Scene.",
       "samePoint": "The second point must be at a different position.",
-      "pairCreated": "Portal pair created. Two automatic trigger zones and separate landing zones are linked; the Token tool is active again.",
+      "pairCreated": "Portal pair created. Both portal endpoints are linked.",
       "pendingCancelled": "The pending portal connection was cancelled.",
       "placementStopped": "Portal placement stopped. Normal scene controls are active again.",
       "placementCancelled": "The pending first portal point was discarded.",
@@ -47,7 +47,8 @@
       "lockedStatus": "LOCKED: This portal is disabled for all users.",
       "hiddenStatus": "HIDDEN: The portal marker is hidden from players.",
       "sceneSwitchFailed": "The destination Scene could not be activated.",
-      "noSafeLanding": "No large enough wall-free landing position was found for this portal. Teleportation was cancelled."
+      "noSafeLanding": "No reachable wall-clear landing center was found. The Token was not teleported through a wall.",
+      "pairCreatedLandingWarning": "The portal points were placed, but at least one teleport direction could not be fully configured. The endpoints were kept; see the Foundry console for details."
     },
     "settings": {
       "markerSize": {

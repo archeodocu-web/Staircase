@@ -195,7 +195,7 @@ async function createSafeTeleportRegion(targetRegion, safePoint, tokens) {
       type: "circle",
       x: safePoint.x,
       y: safePoint.y,
-      radius: safeLandingRegionRadius(targetRegion.parent, tokens),
+      radius: safeLandingRegionRadius(targetRegion.parent, safePoint, getRegionFlag(targetRegion, "levelId")),
       gridBased: false
     }],
     hidden: false,
@@ -211,6 +211,13 @@ async function teleportTokenSet(targetRegion, tokens, { allowSameSceneGmFallback
   const origin = regionPosition(targetRegion);
   const safePoint = findSafeLandingPoint(targetRegion.parent, origin, tokens, levelId);
   if (!safePoint) throw new Error("STAIRCASE_NO_SAFE_LANDING_POINT");
+  if (safePoint.footprintFit === false) {
+    console.warn("Staircase | The Token footprint is wider than the available pocket; using a compact landing center on the same side of blocking walls.", {
+      targetRegionUuid: targetRegion.uuid,
+      tokenIds: tokens.map((token) => token.id),
+      safePoint
+    });
+  }
   const safeRegion = await createSafeTeleportRegion(targetRegion, safePoint, tokens);
 
   try {
