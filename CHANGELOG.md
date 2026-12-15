@@ -1,3 +1,28 @@
+## 3.2.22
+
+- Split portal marker clicks into two explicit actions: a controlled Token click teleports that Token for GMs and players; the GM-only "Portale auswählen" arrow changes only the GM's local Scene view when no Token is controlled.
+- Removed global Scene activation from marker navigation; portal browsing no longer activates a Scene or pulls players.
+- Replaced DOM coordinate-based marker click detection with a zoom-aware PIXI hit area (104px screen-space diameter) to make manual portal clicks reliable.
+- Gave automatic trigger Regions a 28px minimum radius while keeping wall-aware safe-landing calculations compact; this prevents trigger zones collapsing to 1px beside walls.
+
+## 3.2.20
+
+- Fixed portal-click Token selection detection for Foundry VTT V14 by reading `TokenLayer.controlledObjects` in addition to the controlled array, direct placeable control state, and a module-startup `controlToken` hook snapshot.
+- Added selection diagnostics to the no-selection marker-click path so remaining selection mismatches can be identified from the browser console.
+
+## 3.2.19
+- Track selected Tokens through Foundry's `controlToken` hook and TokenLayer placeables, rather than relying on one controlled-list read at click time.
+- Snapshot selected Token IDs on portal-marker click and teleport exactly those selected Tokens; without a selection, the existing GM scene-navigation behavior remains unchanged.
+
+## 3.2.18
+- Fixed module startup by defining the missing `module.staircase` socket channel imported by `region-teleport.js`.
+- Kept the 3.2.17 portal-click fallback and automatic Region teleport behavior unchanged.
+
+## 3.2.17
+- Connected left-clicks on portal markers to the existing manual teleport routine when a Token is selected.
+- Kept automatic Foundry Region teleportation and the existing GM marker navigation unchanged.
+- Registered the existing socket handler so player-initiated cross-Scene teleports can be processed by the active GM.
+
 ## 3.2.15
 - Portal trigger Regions now shrink to the measured free space around the user-selected point; tight corridors and doorways no longer reject endpoint placement.
 - Landing Regions are compact center targets whose radius adapts to nearby movement-blocking walls and Scene edges.
@@ -146,3 +171,11 @@
 - Recreated the original Stairways-style two-click placement workflow.
 - Stores endpoints as native Foundry Regions.
 - Uses Foundry native Region teleportation.
+
+
+## 3.2.21
+
+- Expanded the portal marker pointer hit target to a forgiving 72px minimum and resolve overlapping markers by nearest distance.
+- Delegate cross-Scene clicks from non-active GMs to the active GM, matching the player authority path.
+- Pass newly teleported Token IDs to `Scene.view({ controlledTokens })` so Foundry establishes the Token view as the destination canvas loads.
+- Kept the native automatic Region behavior and its wall-aware trigger geometry unchanged.

@@ -63,8 +63,20 @@ function tokensInsidePortalRegion(sourceRegion) {
   return [...found.values()];
 }
 
-function resolvePortalTokens(sourceRegion) {
-  const sceneId = sourceRegion?.parent?.id;
+function resolvePortalTokens(sourceRegion, selectedTokenIds = null) {
+  const scene = sourceRegion?.parent;
+  const sceneId = scene?.id;
+
+  // Marker clicks pass an explicit snapshot of the user's selected Tokens.
+  // Do not fall back to every Token inside the Region when that snapshot was
+  // supplied: the manual fail-safe must move exactly what the user selected.
+  if (Array.isArray(selectedTokenIds)) {
+    const selected = selectedTokenIds
+      .map((id) => scene?.tokens?.get(id))
+      .filter((token) => token?.parent?.id === sceneId);
+    return { tokens: selected, source: "marker-selection" };
+  }
+
   const controlled = controlledTokenDocuments().filter((token) => token.parent?.id === sceneId);
   if (controlled.length) return { tokens: controlled, source: "controlled" };
   return { tokens: tokensInsidePortalRegion(sourceRegion), source: "portal-region" };
@@ -84,21 +96,43 @@ async function openDestinationAndSelect(sceneId, tokenIds, levelId) {
   const scene = game.scenes.get(sceneId);
   if (!scene) throw new Error(`Destination Scene ${sceneId} is unavailable to this user.`);
 
-  if (canvas.scene?.id !== sceneId) {
-    await scene.view(levelId ? { level: levelId } : {});
-  } else if (levelId && canvas.level?.id !== levelId) {
-    await scene.view({ level: levelId });
+  // Pass the newly-created Token IDs into the Scene view operation itself.
+  // This lets Foundry establish the controlled-token view while the new Scene
+  // canvas is being drawn, instead of trying to select after a blank canvas or
+  // after the first canvasReady event has already fired.
+  const viewOptions = {
+    ...(levelId ? { level: levelId } : {}),
+    ...(tokenIds.length ? {
+      controlledTokens: tokenIds,
+      panToken: tokenIds[0],
+      activeLayer: "tokens"
+    } : {})
+  };
+  if (canvas.scene?.id !== sceneId || (levelId && canvas.level?.id !== levelId)) {
+    await scene.view(viewOptions);
   }
 
   const select = () => {
-    if (canvas.scene?.id !== sceneId) return;
+    if (!canvas.ready || canvas.scene?.id !== sceneId) return false;
+    const controlled = [];
     for (const [index, id] of tokenIds.entries()) {
-      canvas.tokens?.get(id)?.control({ releaseOthers: index === 0 });
+      const placeable = canvas.tokens?.get(id);
+      if (placeable?.control({ releaseOthers: index === 0, pan: index === 0 })) controlled.push(id);
     }
+    console.info("Staircase | Destination view opened for teleported Token(s).", {
+      sceneId,
+      requestedTokenIds: tokenIds,
+      controlledTokenIds: controlled
+    });
+    return controlled.length === tokenIds.length;
   };
 
-  if (canvas.ready && canvas.scene?.id === sceneId) select();
-  else Hooks.once("canvasReady", select);
+  if (!select()) {
+    const hookId = Hooks.on("canvasReady", () => {
+      if (!select()) return;
+      Hooks.off("canvasReady", hookId);
+    });
+  }
 }
 
 function getTeleportOptions(targetRegion) {
@@ -279,10 +313,11 @@ async function teleportAsGM(message) {
       && !getRegionFlag(sourceRegion, "disabled")
       && !getRegionFlag(targetRegion, "disabled");
 
-    if (!requester?.active || requester.isGM || !sourceScene || !isValidPair) {
+    if (!requester?.active || requester.id === gmId || !sourceScene || !isValidPair) {
       console.warn("Staircase | Cross-Scene request rejected during validation.", {
         requesterActive: Boolean(requester?.active),
         requesterIsGM: Boolean(requester?.isGM),
+        requesterIsActiveGM: requester?.id === game.users?.activeGM?.id,
         sourceSceneFound: Boolean(sourceScene),
         sourceRegionFound: Boolean(sourceRegion),
         targetRegionFound: Boolean(targetRegion),
@@ -382,7 +417,7 @@ export function registerTeleportSocket() {
   console.info("Staircase | Teleport socket listener registered.");
 }
 
-export async function teleportFromMarker(sourceRegionOrUuid) {
+export async function teleportFromMarker(sourceRegionOrUuid, selectedTokenIds = null) {
   const sourceUuid = typeof sourceRegionOrUuid === "string" ? sourceRegionOrUuid : sourceRegionOrUuid?.uuid;
   const sourceRegion = getCurrentRegion(sourceUuid);
   if (!sourceRegion || !isStaircaseRegion(sourceRegion)) {
@@ -416,11 +451,11 @@ export async function teleportFromMarker(sourceRegionOrUuid) {
       return;
     }
 
-    const tokenSelection = resolvePortalTokens(currentSource);
+    const tokenSelection = resolvePortalTokens(currentSource, selectedTokenIds);
     const tokens = tokenSelection.tokens;
     if (!tokens.length) {
       notify("info", "messages.selectToken");
-      console.info("Staircase | Portal click found no controlled or owned Token inside the source Region.", {
+      console.info("Staircase | Portal click found no selected or eligible Token for this source Scene.", {
         userId: game.user.id,
         isGM: game.user.isGM,
         sceneId: currentSource.parent.id,
@@ -464,9 +499,12 @@ export async function teleportFromMarker(sourceRegionOrUuid) {
       targetRegionUuid: targetRegion.uuid
     });
 
-    // Players need the active GM for cross-Scene Token creation/deletion.
-    // Same-Scene movement stays local; the GM always acts directly.
-    if (game.user.isGM || !isCrossScene) {
+    // Cross-Scene Token creation/deletion must be performed by the active GM.
+    // Players and non-active GMs delegate to that client; the active GM acts
+    // locally. Same-Scene movement remains local for every user.
+    const gm = activeGm();
+    const isActiveGm = game.user.isGM && gm?.id === game.user.id;
+    if (!isCrossScene || isActiveGm) {
       const moved = await teleportTokenSet(targetRegion, tokens, {
         allowSameSceneGmFallback: game.user.isGM && !isCrossScene
       });
@@ -499,10 +537,13 @@ export async function teleportFromMarker(sourceRegionOrUuid) {
       return;
     }
 
-    const gm = activeGm();
     if (!gm?.active) {
       notify("error", "messages.noGM");
-      console.error("Staircase | No active GM is available for a player cross-Scene teleport.");
+      console.error("Staircase | No active GM is available for a cross-Scene teleport.", {
+        requesterId: game.user.id,
+        requesterIsGM: game.user.isGM,
+        isCrossScene
+      });
       return;
     }
 

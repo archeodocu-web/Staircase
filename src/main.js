@@ -14,6 +14,7 @@ import {
   updateMarkerZoomScale
 } from "./overlay.js";
 import { migratePortalPairsToAutomaticZones } from "./region-pairs.js";
+import { registerTeleportSocket } from "./region-teleport.js";
 import { state } from "./state.js";
 
 let landingRefreshTimer = null;
@@ -53,6 +54,7 @@ Hooks.once("init", () => {
 
 Hooks.once("ready", () => {
   registerPortalHoverHotkeys();
+  registerTeleportSocket();
   // Only the active GM migrates existing pairs. New pairs receive their
   // landing Regions and native Teleport Token behaviors during creation.
   void migratePortalPairsToAutomaticZones();

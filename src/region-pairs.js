@@ -5,7 +5,7 @@ import {
   DEFAULT_PORTAL_TYPE,
   PORTAL_TYPES
 } from "./constants.js";
-import { adaptivePortalRadius, findSafeLandingPoint, safeLandingRegionRadius } from "./wall-placement.js";
+import { findSafeLandingPoint, portalTriggerRadius, safeLandingRegionRadius } from "./wall-placement.js";
 
 const activePairOperations = new Set();
 
@@ -108,7 +108,7 @@ export function findOccupiedPortalEndpoint(point) {
 }
 
 export function getRadius(scene, point = null) {
-  if (point) return adaptivePortalRadius(scene, point, point.levelId ?? null);
+  if (point) return portalTriggerRadius(scene, point, point.levelId ?? null);
   const gridSize = Number(scene?.grid?.size) || 100;
   return Math.max(MIN_REGION_RADIUS, gridSize * DEFAULT_REGION_RADIUS_FACTOR);
 }
@@ -282,7 +282,7 @@ async function ensureEndpointAutomation(sourceRegion, destinationEndpoint) {
     type: "circle",
     x: sourcePoint.x,
     y: sourcePoint.y,
-    radius: adaptivePortalRadius(sourceScene, sourcePoint, sourceLevelId),
+    radius: portalTriggerRadius(sourceScene, sourcePoint, sourceLevelId),
     gridBased: false
   };
   if (!safePoint) {

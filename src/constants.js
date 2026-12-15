@@ -1,4 +1,5 @@
 export const MODULE_ID = "staircase";
+export const SOCKET_NAME = "module.staircase";
 export const LAYER_NAME = "staircase";
 export const DEFAULT_PORTAL_TYPE = "stairs";
 export const PORTAL_TYPES = Object.freeze(["stairs", "door", "window", "ladder"]);

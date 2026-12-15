@@ -23,6 +23,7 @@ import {
   toggleRegionLocked
 } from "./region-pairs.js";
 import { state } from "./state.js";
+import { teleportFromMarker } from "./region-teleport.js";
 
 function markerSizePercent() {
   try {
@@ -61,6 +62,9 @@ function applyMarkerSize(sprite, zoomScale = currentZoomScale()) {
   sprite.height = size;
   sprite.staircaseBaseScaleX = sprite.scale.x;
   sprite.staircaseBaseScaleY = sprite.scale.y;
+  if (sprite.staircaseRegionUuid) {
+    sprite.hitArea = new PIXI.Circle(0, 0, markerHitRadius(sprite));
+  }
   if (state.hoveredSprite === sprite) setMarkerHoverScale(sprite, true);
 }
 
@@ -429,55 +433,138 @@ async function viewPortalDestination(regionUuid) {
   return true;
 }
 
-// A GM can use a marker as a scene-navigation control when no Token is
-// currently controlled. This is intentionally separate from Region teleport:
-// Token movement continues to be handled by Foundry's native Region behavior.
-let portalSceneActivationInProgress = false;
+let markerInputView = null;
+let markerInputCleanup = null;
 
-async function activatePortalDestination(regionUuid) {
-  if (!game.user?.isGM || portalSceneActivationInProgress) return false;
-  portalSceneActivationInProgress = true;
-  try {
-    const region = getCurrentRegion(regionUuid);
-    if (!region || !isStaircaseRegion(region)) return false;
+// Track Token control from module startup, not only after portal markers have
+// finished rendering. Foundry V14 exposes controlled Tokens through both the
+// TokenLayer.controlled array and TokenLayer.controlledObjects Map; keep the
+// hook snapshot as a third source so brief render/update timing cannot erase
+// an explicit user selection before the marker click is handled.
+const trackedControlledTokenIds = new Set();
 
-    const endpoints = await resolvePortalPair(regionUuid);
-    const partner = endpoints.find((endpoint) => endpoint.uuid !== regionUuid);
-    if (!partner?.parent) {
-      notify("warn", "messages.partnerMissing");
-      return false;
-    }
+function tokenIdOf(tokenOrDocument) {
+  return tokenOrDocument?.document?.id ?? tokenOrDocument?.id ?? null;
+}
 
-    const targetScene = partner.parent;
-    const targetLevelId = getRegionFlag(partner, "levelId");
-    const viewOptions = targetLevelId ? { level: targetLevelId } : {};
+function trackTokenControl(token, controlled) {
+  const tokenId = tokenIdOf(token);
+  if (!tokenId) return;
+  if (controlled) trackedControlledTokenIds.add(tokenId);
+  else trackedControlledTokenIds.delete(tokenId);
+}
 
-    // Activate is deliberate: unlike view(), it sets the world-active Scene
-    // and pulls the connected users along. pullUsers also handles a Scene that
-    // was already active while users were viewing other Scenes.
-    await targetScene.activate({ pullUsers: true, viewOptions });
-
-    const point = regionPosition(partner);
-    if (point && canvas.ready && canvas.scene?.id === targetScene.id) {
-      if (typeof canvas.animatePan === "function") canvas.animatePan(point);
-      else canvas.pan(point);
-    }
-    return true;
-  } catch (error) {
-    console.error("Staircase | Could not activate the portal destination Scene.", { regionUuid, error });
-    notify("error", "messages.sceneSwitchFailed");
-    return false;
-  } finally {
-    portalSceneActivationInProgress = false;
+function seedControlledTokenSnapshot() {
+  const controlled = canvas.tokens?.controlled ?? [];
+  const controlledObjects = canvas.tokens?.controlledObjects;
+  for (const token of controlled) trackTokenControl(token, true);
+  if (controlledObjects instanceof Map) {
+    for (const token of controlledObjects.values()) trackTokenControl(token, true);
+  }
+  for (const placeable of canvas.tokens?.placeables ?? []) {
+    if (placeable?.controlled === true) trackTokenControl(placeable, true);
   }
 }
 
-function nativePointerEvent(event) {
-  return event?.nativeEvent ?? event?.originalEvent ?? event?.data?.originalEvent ?? null;
+// Register immediately when this ES module is evaluated. This ensures Token
+// selection is observed even if a user selects a Token before markers appear.
+Hooks.on("controlToken", trackTokenControl);
+Hooks.on("canvasReady", seedControlledTokenSnapshot);
+Hooks.on("canvasTearDown", () => trackedControlledTokenIds.clear());
+
+function getSelectedTokenDocuments() {
+  const selected = new Map();
+  const sceneId = canvas.scene?.id;
+  const add = (placeableOrDocument) => {
+    const document = placeableOrDocument?.document ?? placeableOrDocument;
+    const tokenId = document?.id;
+    const documentSceneId = document?.parent?.id ?? document?.scene?.id ?? placeableOrDocument?.scene?.id;
+    if (!tokenId || (documentSceneId && documentSceneId !== sceneId)) return;
+    if (!documentSceneId && !canvas.scene?.tokens?.get?.(tokenId)) return;
+    selected.set(tokenId, document);
+  };
+
+  const layer = canvas.tokens;
+
+  // Foundry V14's direct controlled-placeable collection.
+  if (layer?.controlledObjects instanceof Map) {
+    for (const placeable of layer.controlledObjects.values()) add(placeable);
+  } else if (layer?.controlledObjects?.values) {
+    for (const placeable of layer.controlledObjects.values()) add(placeable);
+  }
+
+  // Keep the public array for API compatibility and as a separate check.
+  for (const placeable of layer?.controlled ?? []) add(placeable);
+
+  // Some modules update the PlaceableObject state before the layer collection
+  // is refreshed. Read that state directly as well.
+  for (const placeable of layer?.placeables ?? []) {
+    const tokenId = tokenIdOf(placeable);
+    if (placeable?.controlled === true || placeable?._controlled === true || trackedControlledTokenIds.has(tokenId)) {
+      add(placeable);
+    }
+  }
+
+  // Finally resolve the hook snapshot back to live Token placeables/documents.
+  for (const tokenId of [...trackedControlledTokenIds]) {
+    const placeable = layer?.get?.(tokenId) ?? canvas.scene?.tokens?.get?.(tokenId);
+    if (placeable) add(placeable);
+    else trackedControlledTokenIds.delete(tokenId);
+  }
+
+  return [...selected.values()];
 }
 
-let markerInputView = null;
-let markerInputCleanup = null;
+function isPortalSelectToolActive() {
+  if (!game.user?.isGM || state.placementActive || state.activeTool !== "select") return false;
+  // The arrow tool activates Staircase's own interaction layer. Merely having
+  // select as the remembered default must not turn ordinary Token-layer clicks
+  // into scene navigation.
+  return canvas.activeLayer === canvas.staircase || canvas.staircase?.active === true;
+}
+
+function markerHitRadius(sprite) {
+  const zoom = currentZoomScale();
+  const spriteScale = Math.max(0.0001, Math.abs(sprite?.scale?.x ?? 1));
+  // Target a 104px diameter on screen regardless of canvas zoom or marker scale.
+  return 52 / Math.max(0.0001, zoom * spriteScale);
+}
+
+function handlePortalMarkerPointerDown(regionUuid, event) {
+  if (state.placementActive || event?.button !== 0) return;
+  if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
+
+  const selectedTokens = getSelectedTokenDocuments();
+  if (selectedTokens.length) {
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    nativePointerEvent(event)?.preventDefault?.();
+    console.info("Staircase | Manual portal click: teleporting the controlled Token selection.", {
+      userId: game.user?.id,
+      isGM: Boolean(game.user?.isGM),
+      regionUuid,
+      tokenIds: selectedTokens.map((token) => token.id)
+    });
+    void teleportFromMarker(regionUuid, selectedTokens.map((token) => token.id));
+    return;
+  }
+
+  // The GM arrow is a personal navigation tool only. Scene.view() changes this
+  // client's view; it does not activate the world Scene or pull connected users.
+  if (isPortalSelectToolActive()) {
+    event.preventDefault?.();
+    event.stopPropagation?.();
+    nativePointerEvent(event)?.preventDefault?.();
+    console.info("Staircase | Portal-select arrow: changing only the GM's local Scene view.", {
+      userId: game.user?.id,
+      regionUuid
+    });
+    void viewPortalDestination(regionUuid).catch((error) => {
+      console.error("Staircase | Could not open the paired portal in the local GM view.", { regionUuid, error });
+      notify("error", "messages.sceneSwitchFailed");
+    });
+  }
+}
 
 /**
  * Convert a browser pointer position into Pixi renderer coordinates and find
@@ -492,12 +579,28 @@ function markerAtPointer(event) {
 
   const global = new PIXI.Point();
   eventSystem.mapPositionToPoint(global, event.clientX, event.clientY);
+
+  // The visible artwork is deliberately compact, but the interactive target
+  // must be forgiving. Use a minimum 72px diameter around the marker center,
+  // or a little more for markers rendered larger by zoom compensation. If
+  // portal targets overlap, resolve the nearest one rather than whichever
+  // happens to be first in the Map.
+  let nearest = null;
+  let nearestDistance = Infinity;
   for (const [regionUuid, sprite] of state.markerSprites) {
     if (!sprite || sprite.destroyed || !sprite.visible) continue;
     const bounds = sprite.getBounds();
-    if (bounds?.contains?.(global.x, global.y)) return { regionUuid, sprite };
+    if (!bounds) continue;
+    const centerX = bounds.x + bounds.width / 2;
+    const centerY = bounds.y + bounds.height / 2;
+    const hitRadius = Math.max(52, Math.max(bounds.width, bounds.height) * 0.9);
+    const distance = Math.hypot(global.x - centerX, global.y - centerY);
+    if (distance <= hitRadius && distance < nearestDistance) {
+      nearest = { regionUuid, sprite };
+      nearestDistance = distance;
+    }
   }
-  return null;
+  return nearest;
 }
 
 function registerMarkerDomEvents() {
@@ -523,23 +626,6 @@ function registerMarkerDomEvents() {
     void showPartnerTooltip(hit.regionUuid, event);
   };
 
-  const onPointerDown = (event) => {
-    // Only an unmodified left-click by a GM with no controlled Token navigates.
-    // With a controlled Token, Foundry retains its normal click/selection logic.
-    if (!game.user?.isGM || state.placementActive || event.button !== 0) return;
-    if (event.shiftKey || event.ctrlKey || event.altKey || event.metaKey) return;
-    if ((canvas.tokens?.controlled?.length ?? 0) > 0) return;
-    const hit = markerAtPointer(event);
-    if (!hit) return;
-
-    // The marker is visually transparent to Pixi so Token interaction is not
-    // affected elsewhere. On this precise hit, consume the pointer event before
-    // Foundry can interpret the click as a canvas interaction.
-    event.preventDefault();
-    event.stopImmediatePropagation();
-    void activatePortalDestination(hit.regionUuid);
-  };
-
   const onContextMenu = (event) => {
     if (!game.user?.isGM || state.placementActive) return;
     const hit = markerAtPointer(event);
@@ -550,14 +636,10 @@ function registerMarkerDomEvents() {
   };
 
   const onPointerLeave = () => clearHoveredPortal();
-  // Capture before Foundry's canvas handlers so a marker click cannot also
-  // select a Token or start a canvas drag underneath the marker.
-  view.addEventListener("pointerdown", onPointerDown, true);
   view.addEventListener("pointermove", onPointerMove);
   view.addEventListener("contextmenu", onContextMenu);
   view.addEventListener("pointerleave", onPointerLeave);
   markerInputCleanup = () => {
-    view.removeEventListener("pointerdown", onPointerDown, true);
     view.removeEventListener("pointermove", onPointerMove);
     view.removeEventListener("contextmenu", onContextMenu);
     view.removeEventListener("pointerleave", onPointerLeave);
@@ -663,10 +745,13 @@ export async function refreshMarkers() {
       sprite.alpha = getRegionFlag(current, "disabled") ? 0.48 : 1;
       sprite.label = "Staircase portal";
       sprite.staircaseRegionUuid = current.uuid;
-      // Native Region tokenMoveIn behavior handles Token teleportation. The
-      // marker remains Pixi-event-transparent; a narrowly scoped DOM capture
-      // handler provides GM scene navigation only when no Token is controlled.
-      sprite.eventMode = "none";
+      // Native Region tokenMoveIn behavior handles automatic Token teleportation.
+      // The visible marker also has a large, zoom-aware PIXI hit target for the
+      // manual path. This avoids coordinate-mapping misses from the old DOM test.
+      sprite.eventMode = "static";
+      sprite.cursor = "pointer";
+      sprite.hitArea = new PIXI.Circle(0, 0, markerHitRadius(sprite));
+      sprite.on("pointerdown", (event) => handlePortalMarkerPointerDown(current.uuid, event));
       await addGmStatusBadges(sprite, current);
       if (isObsoleteRefresh(generation, sceneId)) {
         sprite.destroy({ children: true });

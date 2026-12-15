@@ -145,6 +145,20 @@ export function adaptivePortalRadius(scene, point, levelId = null) {
   return Math.max(1, Math.min(requestedRadius, availableRadius * 0.6));
 }
 
+/**
+ * Minimum usable footprint for the automatic TokenMoveIn trigger.
+ *
+ * The landing-point search above still uses adaptivePortalRadius(), which is
+ * wall-aware and intentionally compact. The trigger itself must not collapse
+ * to a 1px sliver when an endpoint is placed near a wall: a moving Token can
+ * skip such a tiny Region between movement updates. A 28px floor gives the
+ * automatic Region a dependable entry target while keeping the maximum tied
+ * to the normal grid-relative requested radius.
+ */
+export function portalTriggerRadius(scene, point, levelId = null) {
+  return Math.max(MIN_REGION_RADIUS, adaptivePortalRadius(scene, point, levelId));
+}
+
 /** Small destination marker radius, clipped to the local wall-free pocket. */
 export function safeLandingRegionRadius(scene, point, levelId = null) {
   const freeRadius = localFreeRadius(scene, point, levelId);
