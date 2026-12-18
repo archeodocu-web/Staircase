@@ -3,7 +3,7 @@
   "type": "module",
   "title": "Staircase",
   "description": "Automatic teleport zones through native Foundry VTT V14 Regions, with a portal-marker click fallback for selected Tokens.",
-  "version": "3.2.22",
+  "version": "3.2.23",
   "compatibility": {
     "minimum": "14",
     "verified": "14.369"

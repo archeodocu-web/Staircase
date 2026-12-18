@@ -54,6 +54,10 @@
       "markerSize": {
         "name": "Größe der Portal-Symbole",
         "hint": "Grundgröße der sichtbaren Symbole (20–100 %). Beim Zoomen wird die Größe dezent angepasst, maximal ±10 %. Betrifft nur das Symbol, nicht die Teleportzone."
+      },
+      "landingRadius": {
+        "name": "Radius der Landezone (Pixel)",
+        "hint": "30–40 Pixel bei freier Fläche. Neben Wänden und Teleport-Regionen wird die Zone bei Bedarf kleiner. Gilt auch für bestehende Portale."
       }
     },
     "ui": {

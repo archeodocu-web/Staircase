@@ -144,6 +144,7 @@ export async function placeEndpoint(point) {
       sceneId: canvas.scene.id,
       x: point.x,
       y: point.y,
+      sideHint: point.sideHint,
       levelId: canvas.level?.id ?? null,
       portalType: state.portalType
     };
@@ -158,6 +159,7 @@ export async function placeEndpoint(point) {
     sceneId: canvas.scene.id,
     x: point.x,
     y: point.y,
+    sideHint: point.sideHint,
     levelId: canvas.level?.id ?? null
   };
 

@@ -31,3 +31,6 @@ export function notify(kind, keyOrMessage, data) {
     : localize(keyOrMessage, data);
   ui.notifications?.[kind]?.(message);
 }
+
+export const LANDING_RADIUS_SETTING = "landingRadius";
+export const DEFAULT_LANDING_RADIUS = 35;

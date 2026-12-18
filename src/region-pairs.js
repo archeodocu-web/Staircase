@@ -5,7 +5,7 @@ import {
   DEFAULT_PORTAL_TYPE,
   PORTAL_TYPES
 } from "./constants.js";
-import { findSafeLandingPoint, portalTriggerRadius, safeLandingRegionRadius } from "./wall-placement.js";
+import { findSafeLandingPoint, occupiedLanding, portalTriggerRadius, safeLandingRegionRadius } from "./wall-placement.js";
 
 const activePairOperations = new Set();
 
@@ -124,6 +124,7 @@ function regionData({ name, point, pairId, scene, partnerSceneId, portalType }) 
       x: point.x,
       y: point.y,
       levelId: point.levelId ?? null,
+      sideHint: point.sideHint ?? null,
       partnerUuid: null,
       partnerSceneId,
       landingUuid: null,
@@ -236,6 +237,68 @@ async function ensureTeleportBehavior(sourceRegion, landingRegion) {
   return behavior;
 }
 
+function planNativeLanding(endpoint, previous) {
+  const hint = getRegionFlag(endpoint, "sideHint") ?? regionPosition(previous);
+  return findSafeLandingPoint(endpoint.parent, regionPosition(endpoint), [{ width: 1, height: 1 }],
+    getRegionFlag(endpoint, "levelId"), endpoint, hint);
+}
+
+async function updateLanding(landing, point) {
+  const circle = landing.shapes?.[0];
+  const levelId = point.levelId;
+  if (circle?.x === point.x && circle?.y === point.y && circle?.radius === point.radius &&
+      !landing.hidden && getRegionFlag(landing, "levelId") === levelId &&
+      (!levelId || Array.from(landing.levels ?? []).includes(levelId))) return;
+  await landing.update({
+    hidden: false,
+    visibility: CONST.REGION_VISIBILITY?.LAYER ?? 0,
+    shapes: [{ type: "circle", x: point.x, y: point.y, radius: point.radius, gridBased: false }],
+    "flags.staircase.x": point.x, "flags.staircase.y": point.y,
+    "flags.staircase.levelId": levelId,
+    ...(levelId ? { levels: [levelId] } : {})
+  });
+}
+
+// Rotate a native landing away from a newly occupied spot without rebuilding
+// every behavior in the world on each Token movement.
+export async function refreshOccupiedLandings(scene, newPairId = null) {
+  if (!game.user?.isGM || game.users?.activeGM?.id !== game.user.id) return;
+  for (const landing of scene.regions?.contents ?? []) {
+    if (getRegionFlag(landing, "role") !== "landing") continue;
+    const previous = regionPosition(landing);
+    if (!previous || (newPairId && getRegionFlag(landing, "pairId") === newPairId)) continue;
+    if (!newPairId && !occupiedLanding(scene, landing, previous)) continue;
+    const source = getCurrentRegion(getRegionFlag(landing, "forEndpointUuid"));
+    if (!source || getRegionFlag(source, "landingUuid") !== landing.uuid) continue;
+    const endpoint = getCurrentRegion(getRegionFlag(source, "partnerUuid"));
+    if (endpoint?.parent !== scene || !isStaircaseRegion(endpoint)) continue;
+    const point = planNativeLanding(endpoint, landing);
+    if (point) await updateLanding(landing, point);
+    else if (newPairId) await ensureEndpointAutomation(source, endpoint);
+  }
+}
+
+// Synchronize BOTH trigger shapes before measuring landing clearances.
+async function syncTrigger(endpoint) {
+  const point = regionPosition(endpoint);
+  if (!point) return;
+  const levelId = getRegionFlag(endpoint, "levelId");
+  const hint = getRegionFlag(endpoint, "sideHint");
+  const moved = point.x !== getRegionFlag(endpoint, "x") || point.y !== getRegionFlag(endpoint, "y");
+  const sideHint = moved ? null : hint;
+  const radius = portalTriggerRadius(endpoint.parent, { ...point, sideHint }, levelId);
+  const shape = endpoint.shapes?.[0];
+  if (!moved && !endpoint.hidden && shape?.type === "circle" && shape.radius === radius &&
+      (!levelId || Array.from(endpoint.levels ?? []).includes(levelId))) return;
+  await endpoint.update({
+    hidden: false, visibility: CONST.REGION_VISIBILITY?.LAYER ?? 0,
+    shapes: [{ type: "circle", ...point, radius, gridBased: false }],
+    "flags.staircase.x": point.x, "flags.staircase.y": point.y,
+    "flags.staircase.sideHint": sideHint,
+    ...(levelId ? { levels: [levelId] } : {})
+  }, { staircaseSync: true });
+}
+
 async function ensureEndpointAutomation(sourceRegion, destinationEndpoint) {
   const pairId = getRegionFlag(sourceRegion, "pairId");
   const sourceScene = sourceRegion?.parent;
@@ -265,32 +328,10 @@ async function ensureEndpointAutomation(sourceRegion, destinationEndpoint) {
     await Promise.allSettled(obsoleteLandings.map((candidate) => candidate.delete()));
   }
 
-  // Pair creation must not depend on the largest Token currently present in
-  // the source Scene. The landing marker is a compact target point; actual
-  // Tokens are checked again at teleport time using their own dimensions.
-  const landingProbeTokens = [{ width: 1, height: 1, rotation: 0 }];
-  const safePoint = findSafeLandingPoint(
-    destinationScene,
-    destinationPoint,
-    landingProbeTokens,
-    destinationLevelId
-  );
+  const safePoint = planNativeLanding(destinationEndpoint, landing);
   const regionLayerVisibility = CONST.REGION_VISIBILITY?.LAYER ?? 0;
-  const sourceLevelId = getRegionFlag(sourceRegion, "levelId");
-  const sourcePoint = regionPosition(sourceRegion);
-  const triggerShape = {
-    type: "circle",
-    x: sourcePoint.x,
-    y: sourcePoint.y,
-    radius: portalTriggerRadius(sourceScene, sourcePoint, sourceLevelId),
-    gridBased: false
-  };
   if (!safePoint) {
-    await sourceRegion.update({
-      hidden: false,
-      visibility: regionLayerVisibility,
-      shapes: [triggerShape]
-    });
+    await sourceRegion.update({ "flags.staircase.landingUuid": null });
     // A portal endpoint is still a valid user placement even when the map has
     // no reachable landing pocket. Preserve the trigger Region and report the
     // missing direction rather than rolling back both portal endpoints.
@@ -323,35 +364,15 @@ async function ensureEndpointAutomation(sourceRegion, destinationEndpoint) {
     });
     landing = await createOnScene(destinationScene, data);
   } else {
-    // Recalculate existing landing zones as well: wall edits, closed doors,
-    // and portal moves must not leave the stored landing point inside a wall.
-    await landing.update({
-      shapes: [{
-        type: "circle", x: point.x, y: point.y,
-        radius: safeLandingRegionRadius(destinationScene, point, destinationLevelId), gridBased: false
-      }],
-      "flags.staircase.x": point.x,
-      "flags.staircase.y": point.y
-    });
+    await updateLanding(landing, point);
   }
 
-  const sourceUpdate = {
+  await sourceRegion.update({
     hidden: false,
     visibility: regionLayerVisibility,
-    shapes: [triggerShape],
     "flags.staircase.role": "trigger",
     "flags.staircase.landingUuid": landing.uuid
-  };
-  const landingUpdate = { hidden: false, visibility: regionLayerVisibility };
-  // Preserve any manually configured Levels when a legacy endpoint has no
-  // Staircase level flag; otherwise align both Regions to their own endpoint.
-  if (sourceLevelId) sourceUpdate.levels = [sourceLevelId];
-  if (destinationLevelId) landingUpdate.levels = [destinationLevelId];
-  await Promise.all([
-    sourceRegion.update(sourceUpdate),
-    landing.update(landingUpdate)
-  ]);
-
+  });
   const currentSource = getCurrentRegion(sourceRegion.uuid);
   const currentLanding = getCurrentRegion(landing.uuid);
   await ensureTeleportBehavior(currentSource, currentLanding);
@@ -459,6 +480,10 @@ export async function createRegionPair(firstPoint, secondPoint, portalType = DEF
     throw error;
   }
 
+  // Older pairs must also avoid the newly introduced trigger circles.
+  for (const scene of new Set([firstScene, secondScene])) {
+    await refreshOccupiedLandings(scene, pairId).catch(error => console.warn("Staircase | Landing refresh failed", error));
+  }
   return {
     pairId,
     firstRegion: getCurrentRegion(firstRegion.uuid),
@@ -479,6 +504,10 @@ export async function migratePortalPairsToAutomaticZones() {
   const endpoints = game.scenes.contents.flatMap((scene) => scene.regions?.contents ?? [])
     .filter((region) => isStaircaseRegion(region));
 
+  for (const endpoint of endpoints) {
+    try { await syncTrigger(endpoint); }
+    catch (error) { console.error("Staircase | Could not synchronize trigger.", endpoint.uuid, error); }
+  }
   for (const endpoint of endpoints) {
     const pairId = getRegionFlag(endpoint, "pairId");
     if (!pairId || processed.has(pairId)) continue;
@@ -569,7 +598,8 @@ async function updateEndpointFlags(endpoints, updates) {
       const current = getCurrentRegion(endpoint.uuid);
       const behavior = managedTeleportBehavior(current);
       if (!behavior) return;
-      const disabled = getRegionFlag(current, "locked") === true || getRegionFlag(current, "disabled") === true;
+      const disabled = !getRegionFlag(current, "landingUuid") ||
+        getRegionFlag(current, "locked") === true || getRegionFlag(current, "disabled") === true;
       if (behavior.disabled !== disabled) await behavior.update({ disabled });
     }));
   }

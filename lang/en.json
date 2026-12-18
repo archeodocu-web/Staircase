@@ -54,6 +54,10 @@
       "markerSize": {
         "name": "Portal marker size",
         "hint": "Base size of the visible icons (20–100%). Zooming adjusts the size subtly, capped at ±10%. Affects only the icon, not the teleport region."
+      },
+      "landingRadius": {
+        "name": "Landing zone radius (pixels)",
+        "hint": "30–40 pixels in open space. Landing zones shrink near walls and teleport regions if necessary. Applies to existing portals too."
       }
     },
     "ui": {

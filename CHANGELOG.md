@@ -1,3 +1,11 @@
+## 3.2.23
+
+- Added a world setting for the free-space landing radius (30–40 px, default 35 px). Tight spaces adapt to walls, scene padding, and the actual neighboring teleport triggers.
+- Removed the 2 px blind spot near walls. Snapped endpoints retain the clicked side of a wall. Local placement checks include a pixel-resolution fallback.
+- Reserved distinct arrival positions for selected Tokens on marker clicks, and refresh occupied native landings for later arrivals.
+- Kept a blocked direction disabled until a usable landing exists, including across lock/unlock changes.
+- Added German setup notes and standalone tests with simulated Foundry documents.
+
 ## 3.2.22
 
 - Split portal marker clicks into two explicit actions: a controlled Token click teleports that Token for GMs and players; the GM-only "Portale auswählen" arrow changes only the GM's local Scene view when no Token is controlled.

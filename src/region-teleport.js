@@ -7,7 +7,7 @@ import {
   resolvePortalPair
 } from "./region-pairs.js";
 import { state } from "./state.js";
-import { findSafeLandingPoint, safeLandingRegionRadius } from "./wall-placement.js";
+import { findSafeLandingPoints, safeLandingRegionRadius } from "./wall-placement.js";
 
 const OWNERSHIP_OWNER = CONST.DOCUMENT_OWNERSHIP_LEVELS.OWNER;
 const TELEPORT_OPTIONS = Object.freeze({ placement: "center", snap: false, pan: false });
@@ -174,11 +174,15 @@ async function moveSameSceneAsGm(targetRegion, tokens, safePoint, cause) {
   }
 
   const gridSize = Number(scene.grid?.size) || 100;
-  const updates = tokens.map((token) => ({
-    _id: token.id,
-    x: safePoint.x - (Number(token.width) || 1) * gridSize / 2,
-    y: safePoint.y - (Number(token.height) || 1) * gridSize / 2
-  }));
+  const updates = tokens.map(token => {
+    const size = token.getSize?.();
+    return {
+      _id: token.id,
+      x: safePoint.x - (size?.width ?? (Number(token.width) || 1) * gridSize) / 2,
+      y: safePoint.y - (size?.height ?? (Number(token.height) || 1) * gridSize) / 2,
+      ...(safePoint.levelId ? { level: safePoint.levelId } : {})
+    };
+  });
 
   console.warn("Staircase | Native same-Scene Region teleport failed for the GM; applying a wall-checked same-Scene Token position fallback.", {
     sceneId: scene.id,
@@ -204,9 +208,10 @@ function sameSceneTokensAreInsideTarget(targetRegion, moved) {
   const gridSize = Number(scene?.grid?.size) || 100;
   for (const token of moved.values()) {
     const current = scene?.tokens?.get(token.id) ?? token;
+    const size = current.getSize?.();
     const point = {
-      x: current.x + (Number(current.width) || 1) * gridSize / 2,
-      y: current.y + (Number(current.height) || 1) * gridSize / 2,
+      x: current.x + (size?.width ?? (Number(current.width) || 1) * gridSize) / 2,
+      y: current.y + (size?.height ?? (Number(current.height) || 1) * gridSize) / 2,
       elevation: Number(current.elevation) || 0
     };
     try {
@@ -219,7 +224,7 @@ function sameSceneTokensAreInsideTarget(targetRegion, moved) {
   return true;
 }
 
-async function createSafeTeleportRegion(targetRegion, safePoint, tokens) {
+async function createSafeTeleportRegion(targetRegion, safePoint) {
   if (typeof targetRegion?.clone !== "function") {
     throw new Error("Foundry cannot create an ephemeral safe landing Region.");
   }
@@ -232,6 +237,7 @@ async function createSafeTeleportRegion(targetRegion, safePoint, tokens) {
       radius: safeLandingRegionRadius(targetRegion.parent, safePoint, getRegionFlag(targetRegion, "levelId")),
       gridBased: false
     }],
+    behaviors: [],
     hidden: false,
     displayMeasurements: false
   }, { parent: targetRegion.parent });
@@ -243,20 +249,28 @@ async function teleportTokenSet(targetRegion, tokens, { allowSameSceneGmFallback
   const sameScene = tokens.every((token) => token.parent?.id === targetRegion.parent?.id);
   const levelId = getRegionFlag(targetRegion, "levelId");
   const origin = regionPosition(targetRegion);
-  const safePoint = findSafeLandingPoint(targetRegion.parent, origin, tokens, levelId);
-  if (!safePoint) throw new Error("STAIRCASE_NO_SAFE_LANDING_POINT");
-  if (safePoint.footprintFit === false) {
-    console.warn("Staircase | The Token footprint is wider than the available pocket; using a compact landing center on the same side of blocking walls.", {
-      targetRegionUuid: targetRegion.uuid,
-      tokenIds: tokens.map((token) => token.id),
-      safePoint
-    });
-  }
-  const safeRegion = await createSafeTeleportRegion(targetRegion, safePoint, tokens);
+  const partner = getCurrentRegion(getRegionFlag(targetRegion, "partnerUuid"));
+  const landing = getCurrentRegion(getRegionFlag(partner, "landingUuid"));
+  const hint = getRegionFlag(targetRegion, "sideHint") ?? regionPosition(landing);
+  const points = findSafeLandingPoints(targetRegion.parent, origin, tokens, levelId, targetRegion, hint);
+  if (!points) throw new Error("STAIRCASE_NO_SAFE_LANDING_POINT");
 
+  // Finish planning before moving the first Token. Foundry places every
+  // Token sent to a single center at that same point, so use one per Token.
+  const destinations = await Promise.all(points.map(point => createSafeTeleportRegion(targetRegion, point)));
+  const result = new Map();
+  for (const [i, token] of tokens.entries()) {
+    const moved = await moveToLanding(targetRegion, destinations[i], [token], points[i],
+      allowSameSceneGmFallback && sameScene && game.user?.isGM);
+    result.set(token, moved.values().next().value);
+  }
+  return result;
+}
+
+async function moveToLanding(targetRegion, safeRegion, tokens, safePoint, allowFallback) {
   try {
     const moved = await teleportWithRegionApi(safeRegion, tokens);
-    if (allowSameSceneGmFallback && sameScene && game.user?.isGM && !sameSceneTokensAreInsideTarget(safeRegion, moved)) {
+    if (allowFallback && !sameSceneTokensAreInsideTarget(safeRegion, moved)) {
       return await moveSameSceneAsGm(
         targetRegion,
         tokens.map((token) => targetRegion.parent.tokens.get(token.id) ?? token),
@@ -266,7 +280,7 @@ async function teleportTokenSet(targetRegion, tokens, { allowSameSceneGmFallback
     }
     return moved;
   } catch (error) {
-    if (allowSameSceneGmFallback && sameScene && game.user?.isGM) {
+    if (allowFallback) {
       return await moveSameSceneAsGm(targetRegion, tokens, safePoint, error);
     }
     throw error;

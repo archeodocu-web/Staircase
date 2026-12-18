@@ -1,5 +1,5 @@
 import {
-  DEFAULT_MARKER_SIZE_PERCENT,
+  DEFAULT_MARKER_SIZE_PERCENT, DEFAULT_LANDING_RADIUS, LANDING_RADIUS_SETTING,
   MARKER_SIZE_SETTING,
   MODULE_ID
 } from "./constants.js";
@@ -13,7 +13,7 @@ import {
   removeMarkers,
   updateMarkerZoomScale
 } from "./overlay.js";
-import { migratePortalPairsToAutomaticZones } from "./region-pairs.js";
+import { migratePortalPairsToAutomaticZones, refreshOccupiedLandings } from "./region-pairs.js";
 import { registerTeleportSocket } from "./region-teleport.js";
 import { state } from "./state.js";
 
@@ -27,10 +27,15 @@ function scheduleLandingRefresh() {
   }, 300);
 }
 
-function scheduleLandingRefreshAfterTokenFootprintChange(_token, changes = {}) {
-  if (["width", "height", "rotation"].some((key) => Object.hasOwn(changes, key))) {
-    scheduleLandingRefresh();
-  }
+const pendingScenes = new Map();
+function scheduleOccupancyRefresh(token) {
+  const scene = token.parent;
+  if (!scene || !game.user?.isGM || game.users?.activeGM?.id !== game.user.id) return;
+  clearTimeout(pendingScenes.get(scene));
+  pendingScenes.set(scene, setTimeout(() => {
+    pendingScenes.delete(scene);
+    void refreshOccupiedLandings(scene).catch(error => console.error("Staircase | Landing refresh failed", error));
+  }, 80));
 }
 
 Hooks.once("init", () => {
@@ -43,6 +48,17 @@ Hooks.once("init", () => {
     range: { min: 20, max: 100, step: 5 },
     default: DEFAULT_MARKER_SIZE_PERCENT,
     onChange: () => updateMarkerZoomScale()
+  });
+
+  game.settings.register(MODULE_ID, LANDING_RADIUS_SETTING, {
+    name: "staircase.settings.landingRadius.name",
+    hint: "staircase.settings.landingRadius.hint",
+    scope: "world",
+    config: true,
+    type: Number,
+    range: { min: 30, max: 40, step: 1 },
+    default: DEFAULT_LANDING_RADIUS,
+    onChange: scheduleLandingRefresh
   });
 
   CONFIG.Canvas.layers.staircase = {
@@ -80,13 +96,27 @@ Hooks.on("canvasTearDown", () => {
   removeMarkers();
   state.lastZoomScale = null;
 });
+function externalTeleport(region) {
+  const behaviors = region?.behaviors?.contents ?? region?.behaviors ?? [];
+  return !region?.getFlag?.(MODULE_ID, "managed") && [...behaviors].some(b => b.type === "teleportToken");
+}
 Hooks.on("createRegion", (region) => {
+  if (externalTeleport(region)) scheduleLandingRefresh();
   if (region?.getFlag?.(MODULE_ID, "managed")) void refreshMarkers();
 });
-Hooks.on("updateRegion", (region) => {
+Hooks.on("updateRegion", (region, changes, options) => {
+  if (changes?.shapes && !options?.staircaseSync && (externalTeleport(region) || region.getFlag?.(MODULE_ID, "managed"))) {
+    scheduleLandingRefresh();
+  }
   if (region?.getFlag?.(MODULE_ID, "managed") || region?.flags?.[MODULE_ID]?.managed) void refreshMarkers();
 });
+for (const hook of ["createRegionBehavior", "updateRegionBehavior", "deleteRegionBehavior"]) {
+  Hooks.on(hook, behavior => {
+    if (behavior.type === "teleportToken" && !behavior.getFlag?.(MODULE_ID, "managed")) scheduleLandingRefresh();
+  });
+}
 Hooks.on("deleteRegion", (region) => {
+  if (externalTeleport(region) || region?.getFlag?.(MODULE_ID, "managed")) scheduleLandingRefresh();
   if (region?.getFlag?.(MODULE_ID, "managed") || region?.flags?.[MODULE_ID]?.managed) {
     clearPortalHoverForRegion(region);
     void refreshMarkers();
@@ -98,8 +128,12 @@ Hooks.on("deleteRegion", (region) => {
 Hooks.on("createWall", scheduleLandingRefresh);
 Hooks.on("updateWall", scheduleLandingRefresh);
 Hooks.on("deleteWall", scheduleLandingRefresh);
-Hooks.on("createToken", scheduleLandingRefresh);
-Hooks.on("deleteToken", scheduleLandingRefresh);
-Hooks.on("updateToken", scheduleLandingRefreshAfterTokenFootprintChange);
+Hooks.on("createToken", scheduleOccupancyRefresh);
+Hooks.on("deleteToken", scheduleOccupancyRefresh);
+Hooks.on("updateToken", (token, changes) => {
+  if (["x", "y", "level", "width", "height"].some(key => Object.hasOwn(changes, key))) {
+    scheduleOccupancyRefresh(token);
+  }
+});
 
 console.info(`Staircase | Module ${MODULE_ID} loaded.`);

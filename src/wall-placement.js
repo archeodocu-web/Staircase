@@ -1,42 +1,38 @@
 import {
-  DEFAULT_REGION_RADIUS_FACTOR,
+  DEFAULT_REGION_RADIUS_FACTOR, DEFAULT_LANDING_RADIUS, LANDING_RADIUS_SETTING, MODULE_ID,
   MIN_REGION_RADIUS
 } from "./constants.js";
 
-// Keep trigger and landing Regions compact. Their centers, not their circles,
-// determine the Token placement; a smaller Region can therefore fit corridors
-// and doorways without refusing the portal pair.
-const LANDING_CLEARANCE_PX = 8;
-const LANDING_REGION_MAX_RADIUS = 10;
-const WALL_EDGE_MARGIN_PX = 2;
-const POINT_CLEARANCE_PX = 2;
 const GEOMETRY_EPSILON = 1e-7;
-const PATH_START_EPSILON = 2;
+const WALL_MARGIN = 1;
+const TRIGGER_GAP = 2;
 
-function tokenFootprint(tokens, gridSize) {
-  let width = gridSize;
-  let height = gridSize;
+function desiredRadius() {
+  const value = Number(globalThis.game?.settings?.get?.(MODULE_ID, LANDING_RADIUS_SETTING) ?? DEFAULT_LANDING_RADIUS);
+  return Number.isFinite(value) ? Math.min(40, Math.max(30, value)) : DEFAULT_LANDING_RADIUS;
+}
 
-  for (const token of tokens ?? []) {
-    const tokenWidth = Math.max(1, Number(token?.width) || 1) * gridSize;
-    const tokenHeight = Math.max(1, Number(token?.height) || 1) * gridSize;
-    const rotation = (Number(token?.rotation) || 0) * Math.PI / 180;
-    const rotatedWidth = Math.abs(tokenWidth * Math.cos(rotation)) + Math.abs(tokenHeight * Math.sin(rotation));
-    const rotatedHeight = Math.abs(tokenWidth * Math.sin(rotation)) + Math.abs(tokenHeight * Math.cos(rotation));
-    width = Math.max(width, rotatedWidth);
-    height = Math.max(height, rotatedHeight);
-  }
+function gridPixels(scene) {
+  return Math.max(1, Number(scene.grid?.size) || Number(scene.dimensions?.size) || 100);
+}
 
-  return { width, height, halfDiagonal: Math.hypot(width, height) / 2 };
+function tokenSize(token, scene) {
+  const size = token?.parent === scene ? token.getSize?.() : null;
+  const grid = gridPixels(scene);
+  return {
+    width: size?.width || (Number(token?.width) || 1) * grid,
+    height: size?.height || (Number(token?.height) || 1) * grid
+  };
 }
 
 function wallAppliesToLevel(wall, levelId) {
   if (!levelId) return true;
-  const levels = wall?.levels;
+  const levels = wall?.levels ?? wall?._source?.levels;
   if (!levels) return true;
 
   let ids = [];
-  if (Array.isArray(levels)) ids = levels.map((level) => typeof level === "string" ? level : level?.id);
+  if (typeof levels === "string") ids = [levels];
+  else if (Array.isArray(levels)) ids = levels.map((level) => typeof level === "string" ? level : level?.id);
   else if (typeof levels[Symbol.iterator] === "function") {
     ids = [...levels].map((level) => typeof level === "string" ? level : level?.id);
   } else if (Array.isArray(levels.contents)) {
@@ -56,14 +52,15 @@ function wallBlocksMovement(wall, levelId) {
   if (!Number.isFinite(movement) || movement === none) return false;
 
   const isDoor = Boolean(wall.isDoor ?? (Number(wall.door ?? wall._source?.door) > 0));
-  if (isDoor && wall.isOpen === true) return false;
+  const open = wall.isOpen ?? (Number(wall.ds ?? wall._source?.ds) === (CONST.WALL_DOOR_STATES?.OPEN ?? 1));
+  if (isDoor && open) return false;
   return true;
 }
 
 function wallSegment(wall) {
   const coordinates = wall?.c ?? wall?._source?.c;
-  if (!Array.isArray(coordinates) || coordinates.length < 4) return null;
-  const [x1, y1, x2, y2] = coordinates.map(Number);
+  if (!coordinates || coordinates.length < 4) return null;
+  const [x1, y1, x2, y2] = Array.from(coordinates, Number);
   if (![x1, y1, x2, y2].every(Number.isFinite)) return null;
 
   return {
@@ -77,14 +74,7 @@ function wallSegment(wall) {
 
 function sceneBlockingWalls(scene, levelId) {
   const collection = scene?.walls?.contents ?? scene?.walls ?? [];
-  let walls;
-  try {
-    walls = Array.from(collection);
-  } catch (_error) {
-    walls = [];
-  }
-
-  return walls
+  return Array.from(collection.values?.() ?? collection)
     .filter((wall) => wallBlocksMovement(wall, levelId))
     .map(wallSegment)
     .filter(Boolean);
@@ -104,66 +94,51 @@ function pointSegmentDistance(px, py, segment) {
   return Math.hypot(px - closestX, py - closestY);
 }
 
+// Wall and Region coordinates include Foundry's padding.
 function sceneBounds(scene) {
-  const width = Number(scene?.width ?? scene?.dimensions?.sceneWidth ?? scene?.dimensions?.width);
-  const height = Number(scene?.height ?? scene?.dimensions?.sceneHeight ?? scene?.dimensions?.height);
-  return {
-    width: Number.isFinite(width) && width > 0 ? width : null,
-    height: Number.isFinite(height) && height > 0 ? height : null
-  };
+  const d = scene.dimensions ?? {};
+  const rect = d.sceneRect;
+  const minX = rect?.x ?? d.sceneX ?? 0;
+  const minY = rect?.y ?? d.sceneY ?? 0;
+  const width = rect?.width ?? d.sceneWidth ?? scene.width ?? d.width ?? Infinity;
+  const height = rect?.height ?? d.sceneHeight ?? scene.height ?? d.height ?? Infinity;
+  return { minX, minY, maxX: minX + width, maxY: minY + height };
 }
 
-function localFreeRadius(scene, point, levelId = null, blockingWalls = null) {
-  if (!scene || !Number.isFinite(point?.x) || !Number.isFinite(point?.y)) return 0;
-  const walls = blockingWalls ?? sceneBlockingWalls(scene, levelId);
-  let nearest = Infinity;
-
-  for (const wall of walls) {
-    nearest = Math.min(nearest, pointSegmentDistance(point.x, point.y, wall));
-  }
-
-  const bounds = sceneBounds(scene);
-  if (bounds.width !== null) nearest = Math.min(nearest, point.x, bounds.width - point.x);
-  if (bounds.height !== null) nearest = Math.min(nearest, point.y, bounds.height - point.y);
-
-  return nearest;
+function edgeDistance({ x, y }, b) {
+  return Math.min(x - b.minX, b.maxX - x, y - b.minY, b.maxY - y);
 }
 
-/**
- * Radius of the portal trigger Region at the clicked point.
- * It never blocks placement: the normal radius uses only part of the measured
- * wall/edge clearance, reserving room for a separate landing target.
- */
-export function adaptivePortalRadius(scene, point, levelId = null) {
-  const gridSize = Math.max(1, Number(scene?.grid?.size) || Number(scene?.dimensions?.size) || 100);
-  const requestedRadius = Math.max(MIN_REGION_RADIUS, gridSize * DEFAULT_REGION_RADIUS_FACTOR);
-  const freeRadius = localFreeRadius(scene, point, levelId);
-  if (!Number.isFinite(freeRadius)) return requestedRadius;
-  // Reserve part of the local pocket for the landing marker as well. A trigger
-  // Region must not consume the entire gap between nearby walls.
-  const availableRadius = Math.max(0, freeRadius - WALL_EDGE_MARGIN_PX);
-  return Math.max(1, Math.min(requestedRadius, availableRadius * 0.6));
+function freeRadius(point, bounds, walls) {
+  let distance = edgeDistance(point, bounds);
+  for (const wall of walls) distance = Math.min(distance, pointSegmentDistance(point.x, point.y, wall));
+  return distance;
 }
 
-/**
- * Minimum usable footprint for the automatic TokenMoveIn trigger.
- *
- * The landing-point search above still uses adaptivePortalRadius(), which is
- * wall-aware and intentionally compact. The trigger itself must not collapse
- * to a 1px sliver when an endpoint is placed near a wall: a moving Token can
- * skip such a tiny Region between movement updates. A 28px floor gives the
- * automatic Region a dependable entry target while keeping the maximum tied
- * to the normal grid-relative requested radius.
- */
 export function portalTriggerRadius(scene, point, levelId = null) {
-  return Math.max(MIN_REGION_RADIUS, adaptivePortalRadius(scene, point, levelId));
+  const walls = sceneBlockingWalls(scene, levelId);
+  const bounds = sceneBounds(scene);
+  const free = freeRadius(point, bounds, walls);
+  const requested = Math.max(MIN_REGION_RADIUS, gridPixels(scene) * DEFAULT_REGION_RADIUS_FACTOR);
+  const radius = Math.max(MIN_REGION_RADIUS, Math.min(requested, (free - 2) * 0.6));
+  if (free >= radius + 8) return radius;
+
+  // Keep the 28px entry target in corridors. Only shrink it in a genuinely
+  // enclosed pocket where no direction leaves space for a separate landing.
+  for (let r = radius; r > 4; r = Math.floor(r * 0.7)) {
+    for (let i = 0; i < 64; i++) {
+      const angle = i * Math.PI / 32;
+      const p = { x: point.x + Math.cos(angle) * (r + 6), y: point.y + Math.sin(angle) * (r + 6) };
+      if (freeRadius(p, bounds, walls) >= 3 && !pathBlocked(point, p, walls, point.sideHint)) return r;
+    }
+  }
+  return 4;
 }
 
-/** Small destination marker radius, clipped to the local wall-free pocket. */
 export function safeLandingRegionRadius(scene, point, levelId = null) {
-  const freeRadius = localFreeRadius(scene, point, levelId);
-  if (!Number.isFinite(freeRadius)) return LANDING_REGION_MAX_RADIUS;
-  return Math.max(1, Math.min(LANDING_REGION_MAX_RADIUS, freeRadius - WALL_EDGE_MARGIN_PX));
+  if (Number.isFinite(point.radius)) return point.radius;
+  const free = freeRadius(point, sceneBounds(scene), sceneBlockingWalls(scene, levelId));
+  return Math.max(1, Math.min(desiredRadius(), Math.floor(free - WALL_MARGIN)));
 }
 
 function segmentIntersectsRectangle(x1, y1, x2, y2, rect) {
@@ -224,225 +199,267 @@ function segmentIntersectsSegment(ax, ay, bx, by, wall) {
   return false;
 }
 
-function pathCrossesBlockingWall(origin, candidate, blockingWalls) {
-  const dx = candidate.x - origin.x;
-  const dy = candidate.y - origin.y;
-  const distance = Math.hypot(dx, dy);
-  if (distance <= PATH_START_EPSILON) return false;
-
-  // If a portal sits on a wall endpoint/doorway, allow the route to leave the
-  // portal itself. Any wall farther along the route still blocks the candidate.
-  const startOffset = Math.min(PATH_START_EPSILON, distance * 0.1);
-  const ux = dx / distance;
-  const uy = dy / distance;
-  const startX = origin.x + ux * startOffset;
-  const startY = origin.y + uy * startOffset;
-  const pathBounds = {
-    minX: Math.min(startX, candidate.x),
-    maxX: Math.max(startX, candidate.x),
-    minY: Math.min(startY, candidate.y),
-    maxY: Math.max(startY, candidate.y)
-  };
-
-  for (const wall of blockingWalls) {
-    if (wall.maxX < pathBounds.minX - GEOMETRY_EPSILON ||
-        wall.minX > pathBounds.maxX + GEOMETRY_EPSILON ||
-        wall.maxY < pathBounds.minY - GEOMETRY_EPSILON ||
-        wall.minY > pathBounds.maxY + GEOMETRY_EPSILON) continue;
-
-    if (segmentIntersectsSegment(startX, startY, candidate.x, candidate.y, wall)) return true;
+// Do not skip the first pixels: a wall 0.2 px from the marker still counts.
+// A point exactly ON a wall may depart it, but only on the indicated side.
+function pathBlocked(origin, point, walls, sideHint) {
+  for (const w of walls) {
+    if (!segmentIntersectsSegment(origin.x, origin.y, point.x, point.y, w)) continue;
+    if (!pointOnSegment(origin.x, origin.y, w.x1, w.y1, w.x2, w.y2)) return true;
+    const side = cross(w.x1, w.y1, w.x2, w.y2, point.x, point.y);
+    if (Math.abs(side) <= GEOMETRY_EPSILON) return true;
+    if (sideHint && side * cross(w.x1, w.y1, w.x2, w.y2, sideHint.x, sideHint.y) < -GEOMETRY_EPSILON) return true;
   }
   return false;
 }
 
-function candidateIsSafe(candidate, origin, footprint, blockingWalls, clearance, bounds, extraCheck = null) {
-  const halfWidth = footprint.width / 2 + clearance;
-  const halfHeight = footprint.height / 2 + clearance;
-
-  if (bounds.width !== null && (candidate.x < halfWidth || candidate.x > bounds.width - halfWidth)) return false;
-  if (bounds.height !== null && (candidate.y < halfHeight || candidate.y > bounds.height - halfHeight)) return false;
-
-  const rect = {
-    minX: candidate.x - halfWidth,
-    maxX: candidate.x + halfWidth,
-    minY: candidate.y - halfHeight,
-    maxY: candidate.y + halfHeight
-  };
-
-  for (const wall of blockingWalls) {
-    if (segmentIntersectsRectangle(wall.x1, wall.y1, wall.x2, wall.y2, rect)) return false;
+// Grid snapping must not silently move a click to the other side of a wall.
+export function placementPoint(scene, raw, snapped, levelId) {
+  const walls = sceneBlockingWalls(scene, levelId);
+  const hint = { x: raw.x, y: raw.y };
+  const rounded = { x: Math.round(snapped.x), y: Math.round(snapped.y) };
+  const atWall = p => walls.some(w => pointOnSegment(p.x, p.y, w.x1, w.y1, w.x2, w.y2));
+  // Reverse the segment so a snap exactly onto the wall is permitted.
+  if (!pathBlocked(rounded, hint, walls, null)) {
+    return atWall(rounded) ? { ...rounded, sideHint: hint } : rounded;
   }
-
-  if (blockingWalls.length && pathCrossesBlockingWall(origin, candidate, blockingWalls)) return false;
-  if (extraCheck && !extraCheck(candidate)) return false;
-  return true;
+  const candidates = [Math.floor(raw.x), Math.ceil(raw.x)].flatMap(x =>
+    [Math.floor(raw.y), Math.ceil(raw.y)].map(y => ({ x, y })));
+  candidates.sort((a, b) => Math.hypot(a.x - raw.x, a.y - raw.y) - Math.hypot(b.x - raw.x, b.y - raw.y));
+  const point = candidates.find(p => !pathBlocked(p, hint, walls, null)) ?? hint;
+  return atWall(point) && (point.x !== hint.x || point.y !== hint.y) ? { ...point, sideHint: hint } : point;
 }
 
-function preferredDirection(origin, bounds) {
-  const centerX = bounds.width !== null ? bounds.width / 2 : origin.x + 1;
-  const centerY = bounds.height !== null ? bounds.height / 2 : origin.y;
-  let angle = Math.atan2(centerY - origin.y, centerX - origin.x);
-  if (!Number.isFinite(angle)) angle = 0;
-  return angle;
+function rectangle(p, size) {
+  return {
+    minX: p.x - size.width / 2, maxX: p.x + size.width / 2,
+    minY: p.y - size.height / 2, maxY: p.y + size.height / 2
+  };
 }
 
-function findNearestSafePoint(origin, minimumDistance, footprint, blockingWalls, clearance, bounds, preferredAngle, gridSize, scanStep = null, extraCheck = null) {
-  if (bounds.width === null || bounds.height === null) return null;
+function touchesRect(wall, rect) {
+  return wall.maxX > rect.minX && wall.minX < rect.maxX &&
+    wall.maxY > rect.minY && wall.minY < rect.maxY &&
+    segmentIntersectsRectangle(wall.x1, wall.y1, wall.x2, wall.y2, rect);
+}
 
-  const halfWidth = footprint.width / 2 + clearance;
-  const halfHeight = footprint.height / 2 + clearance;
-  const minX = halfWidth;
-  const maxX = bounds.width - halfWidth;
-  const minY = halfHeight;
-  const maxY = bounds.height - halfHeight;
-  if (minX > maxX || minY > maxY) return null;
+function occupiedRects(scene, levelId, ignored) {
+  const rects = [];
+  for (const token of scene.tokens?.contents ?? scene.tokens ?? []) {
+    if (ignored.includes(token) || (levelId && token.level && (token.level.id ?? token.level) !== levelId)) continue;
+    const size = tokenSize(token, scene);
+    const x = token._source?.x ?? token.x;
+    const y = token._source?.y ?? token.y;
+    if (Number.isFinite(x) && Number.isFinite(y)) {
+      rects.push({ minX: x, minY: y, maxX: x + size.width, maxY: y + size.height });
+    }
+  }
+  return rects;
+}
 
-  const sampleStep = scanStep ?? Math.max(8, Math.min(24, gridSize * 0.24));
-  let best = null;
-  let bestScore = Infinity;
+export function occupiedLanding(scene, landing, point) {
+  const size = gridPixels(scene);
+  const rect = rectangle(point, { width: size, height: size });
+  return occupiedRects(scene, flag(landing, "levelId"), []).some(other => overlaps(rect, other));
+}
 
-  for (let y = minY; y <= maxY + GEOMETRY_EPSILON; y += sampleStep) {
-    for (let x = minX; x <= maxX + GEOMETRY_EPSILON; x += sampleStep) {
-      const dx = x - origin.x;
-      const dy = y - origin.y;
-      const distance = Math.hypot(dx, dy);
-      if (distance < minimumDistance) continue;
+function flag(region, key) {
+  return region?.getFlag?.(MODULE_ID, key) ?? region?.flags?.[MODULE_ID]?.[key];
+}
 
-      const candidate = { x, y };
-      if (!candidateIsSafe(candidate, origin, footprint, blockingWalls, clearance, bounds, extraCheck)) continue;
+// Always include the actual destination trigger, even during pair creation.
+// Native teleport Regions from other modules can be polygons or have holes.
+function teleportZones(scene, origin, levelId, target) {
+  const zones = [];
+  const regions = new Set(scene.regions?.contents ?? scene.regions ?? []);
+  if (target) regions.add(target);
+  let hasOrigin = false;
+  for (const region of regions) {
+    const managed = flag(region, "managed") && flag(region, "role") !== "landing";
+    const behaviors = region.behaviors?.contents ?? region.behaviors ?? [];
+    if (region !== target && !managed && ![...behaviors].some(b => b.type === "teleportToken" && !b.disabled)) continue;
+    if (region !== target && (!wallAppliesToLevel(region, levelId) ||
+        (levelId && flag(region, "levelId") && flag(region, "levelId") !== levelId))) continue;
+    const shapes = Array.from(region.shapes ?? []);
+    const circle = shapes.length === 1 && shapes[0].type === "circle" && !shapes[0].gridBased ? shapes[0] : null;
+    if (circle) {
+      if (circle.x === origin.x && circle.y === origin.y) hasOrigin = true;
+      zones.push({ x: circle.x, y: circle.y, radius: circle.radius, region });
+    } else if (region.bounds) {
+      const { x, y, width, height } = region.bounds;
+      const edges = [];
+      for (const polygon of region.polygons ?? []) {
+        const points = polygon.points;
+        if (!points?.length) continue;
+        for (let i = 0, j = points.length - 2; i < points.length; j = i, i += 2) {
+          edges.push({ x1: points[j], y1: points[j + 1], x2: points[i], y2: points[i + 1] });
+        }
+      }
+      zones.push({ rect: { minX: x, minY: y, maxX: x + width, maxY: y + height }, region, edges });
+    }
+  }
+  if (!hasOrigin) zones.push({ ...origin, radius: portalTriggerRadius(scene, origin, levelId) });
+  return zones;
+}
 
-      const alignment = distance > 0
-        ? (dx * Math.cos(preferredAngle) + dy * Math.sin(preferredAngle)) / distance
-        : 0;
-      const score = distance + (1 - alignment) * gridSize * 0.15;
-      if (score < bestScore) {
-        best = candidate;
-        bestScore = score;
+function rectDistance(p, rect) {
+  return Math.hypot(Math.max(0, rect.minX - p.x, p.x - rect.maxX),
+    Math.max(0, rect.minY - p.y, p.y - rect.maxY));
+}
+
+function zoneDistance(p, zone, requested) {
+  if (!zone.rect) return Math.hypot(p.x - zone.x, p.y - zone.y) - zone.radius;
+  const lower = rectDistance(p, zone.rect);
+  if (lower >= requested + TRIGGER_GAP || !zone.edges.length) return lower;
+  // Even-odd containment also handles holes and disconnected shapes.
+  let inside = false;
+  let distance = Infinity;
+  for (const edge of zone.edges) {
+    const { x1, y1, x2, y2 } = edge;
+    if ((y1 > p.y) !== (y2 > p.y) && p.x < x1 + (p.y - y1) * (x2 - x1) / (y2 - y1)) inside = !inside;
+    distance = Math.min(distance, pointSegmentDistance(p.x, p.y, edge));
+  }
+  return inside ? 0 : distance;
+}
+
+function overlaps(a, b) {
+  return a.minX < b.maxX && a.maxX > b.minX && a.minY < b.maxY && a.maxY > b.minY;
+}
+
+// testInsideRegion needs a TokenDocument belonging to the destination Scene.
+// Use a non-persisted 1x1 probe for the stored native landing.
+function destinationProbe(scene, token) {
+  if (token?.parent === scene) return token;
+  try {
+    const Token = globalThis.CONFIG?.Token?.documentClass;
+    if (Token) return new Token({ name: "Staircase", width: token?.width || 1,
+      height: token?.height || 1, elevation: token?.elevation ?? 0 }, { parent: scene });
+  } catch (_error) { /* Fall back to the geometric center check. */ }
+  return null;
+}
+
+function landingSearch(scene, origin, levelId, target, ignored, sideHint) {
+  const bounds = sceneBounds(scene);
+  const grid = gridPixels(scene);
+  const requested = desiredRadius();
+  const zones = teleportZones(scene, origin, levelId, target);
+  const occupied = occupiedRects(scene, levelId, ignored);
+  const walls = sceneBlockingWalls(scene, levelId);
+  const dx = (bounds.minX + bounds.maxX) / 2 - origin.x;
+  const dy = (bounds.minY + bounds.maxY) / 2 - origin.y;
+  const facing = Number.isFinite(dx + dy) ? Math.atan2(dy, dx) : 0;
+  const directions = Array.from({ length: 96 }, (_, i) => {
+    const angle = i * Math.PI / 48;
+    return { x: Math.cos(angle), y: Math.sin(angle), penalty: 1 - Math.cos(angle - facing) };
+  }).sort((a, b) => a.penalty - b.penalty);
+
+  return function find(token) {
+    const probe = destinationProbe(scene, token);
+    const size = tokenSize(probe ?? token, scene);
+    const half = Math.max(size.width, size.height) / 2;
+    const trigger = Math.max(...zones.filter(z => z.x === origin.x && z.y === origin.y).map(z => z.radius));
+    const min = trigger + TRIGGER_GAP + 1;
+    const ideal = Math.ceil(trigger + Math.max(half, requested) + TRIGGER_GAP + 1);
+    // Keep searches local, including on very large maps. Cache the relevant
+    // wall segments once instead of reconstructing every wall for each point.
+    const max = ideal + Math.ceil(Math.max(80, grid * 1.5, half * 2));
+    const reach = max + half + requested;
+    const localWalls = walls.filter(w =>
+      w.maxX >= origin.x - reach && w.minX <= origin.x + reach &&
+      w.maxY >= origin.y - reach && w.minY <= origin.y + reach);
+    let best = null;
+    let score = Infinity;
+    const visit = (x, y, requireFit = false) => {
+      const p = { x, y };
+      const distance = Math.hypot(x - origin.x, y - origin.y);
+      if (distance < min || distance > max) return;
+      const edge = edgeDistance(p, bounds);
+      if (edge < 2 || pathBlocked(origin, p, localWalls, sideHint)) return;
+      const rect = rectangle(p, size);
+      let radius = Math.min(requested, edge - WALL_MARGIN);
+      let clearance = edge;
+      let fit = rect.minX >= bounds.minX && rect.maxX <= bounds.maxX &&
+        rect.minY >= bounds.minY && rect.maxY <= bounds.maxY;
+      for (const wall of localWalls) {
+        const d = pointSegmentDistance(x, y, wall);
+        if (d < 2) return;
+        clearance = Math.min(clearance, d);
+        radius = Math.min(radius, d - WALL_MARGIN);
+        if (fit && touchesRect(wall, rect)) fit = false;
+      }
+      if (requireFit && !fit) return;
+      let nearTrigger = false;
+      let contacts;
+      for (const z of zones) {
+        const gap = zoneDistance(p, z, requested);
+        radius = Math.min(radius, gap - TRIGGER_GAP);
+        if (radius < 1) return;
+        const contact = z.rect ? overlaps(rect, z.rect) : rectDistance(z, rect) <= z.radius + 1;
+        if (!contact) continue;
+        nearTrigger = true;
+        if (probe?.testInsideRegion && z.region) (contacts ??= []).push(z.region);
+      }
+      // When the room is too small to separate all footprints, still
+      // distribute their centers instead of stacking the entire group.
+      let occupancyCost = 0;
+      for (const other of occupied) {
+        if (!overlaps(rect, other)) continue;
+        const dx = x - (other.minX + other.maxX) / 2;
+        const dy = y - (other.minY + other.maxY) / 2;
+        occupancyCost = Math.max(occupancyCost, 2 * max + 2 * Math.max(0, half * 2 - Math.hypot(dx, dy)));
+      }
+      const alignment = ((x - origin.x) * Math.cos(facing) + (y - origin.y) * Math.sin(facing)) / distance;
+      const cost = (fit ? 0 : 12 * max) + (nearTrigger ? 5 * max : 0) +
+        occupancyCost + Math.abs(distance - ideal) +
+        1.5 * (requested - radius) + Math.max(0, half - clearance) + 6 * (1 - alignment);
+      if (cost >= score) return;
+      if (contacts) {
+        try {
+          if (contacts.some(region => probe.testInsideRegion(region, { x: rect.minX, y: rect.minY }))) return;
+        } catch (_error) { return; }
+      }
+      score = cost;
+      best = { x, y, radius: Math.floor(radius), levelId, footprintFit: fit, rect };
+    };
+
+    const ring = r => {
+      for (const d of directions) {
+        visit(Math.round(origin.x + d.x * r), Math.round(origin.y + d.y * r));
+        if (score < 0.01) break;
+      }
+    };
+    ring(ideal);
+    for (let delta = 3; delta <= Math.max(max - ideal, ideal - min) + 3 && delta <= score + 3; delta += 3) {
+      if (ideal - delta >= min - 1) ring(ideal - delta);
+      if (ideal + delta <= max + 1) ring(ideal + delta);
+    }
+    // Pixel-accurate rescue for narrow, off-axis corridors and tiny pockets.
+    // Avoid scanning an entire Scene if all approaches are obstructed.
+    if (!best || !best.footprintFit) {
+      const requireFit = !!best;
+      const limit = Math.min(max, ideal + Math.min(80, grid), 240);
+      for (let y = Math.ceil(origin.y - limit); y <= origin.y + limit; y++) {
+        for (let x = Math.ceil(origin.x - limit); x <= origin.x + limit; x++) {
+          if ((x - origin.x) ** 2 + (y - origin.y) ** 2 > limit ** 2) continue;
+          visit(x, y, requireFit);
+        }
       }
     }
-  }
-  return best;
-}
-
-function searchRadially(origin, minimumDistance, maximumDistance, footprint, blockingWalls, clearance, bounds, preferredAngle, step, extraCheck = null) {
-  const directionCount = 64;
-  const directions = Array.from({ length: directionCount }, (_, index) => {
-    const angle = (Math.PI * 2 * index) / directionCount;
-    let difference = Math.abs(angle - preferredAngle) % (Math.PI * 2);
-    if (difference > Math.PI) difference = (Math.PI * 2) - difference;
-    return { angle, difference };
-  }).sort((a, b) => a.difference - b.difference);
-
-  for (let radius = minimumDistance; radius <= maximumDistance + GEOMETRY_EPSILON; radius += step) {
-    for (const direction of directions) {
-      const candidate = {
-        x: origin.x + Math.cos(direction.angle) * radius,
-        y: origin.y + Math.sin(direction.angle) * radius
-      };
-      if (candidateIsSafe(candidate, origin, footprint, blockingWalls, clearance, bounds, extraCheck)) return candidate;
-    }
-  }
-  return null;
-}
-
-/**
- * Find a landing point near an endpoint.
- *
- * The strict pass tries to fit the complete incoming Token footprint. If the
- * local corridor is too narrow for that footprint, a second pass keeps the
- * landing CENTER in a wall-free area on the same side of all blocking walls.
- * This prevents a tight Region from making portal creation or teleportation
- * fail solely because the preferred landing circle/Token footprint was too big.
- */
-export function findSafeLandingPoint(scene, origin, tokens, levelId = null) {
-  if (!scene || !Number.isFinite(origin?.x) || !Number.isFinite(origin?.y)) return null;
-
-  const gridSize = Math.max(1, Number(scene.grid?.size) || Number(scene.dimensions?.size) || 100);
-  const footprint = tokenFootprint(tokens, gridSize);
-  const portalRadius = adaptivePortalRadius(scene, origin, levelId);
-  const blockingWalls = sceneBlockingWalls(scene, levelId);
-  const bounds = sceneBounds(scene);
-  const preferredAngle = preferredDirection(origin, bounds);
-  const strictClearance = Math.max(2, gridSize * 0.02);
-
-  // The actual landing Region radius depends on the candidate's local free
-  // space. Validate that dynamically instead of assuming a fixed oversized
-  // circle, otherwise a perfectly valid narrow corridor is rejected.
-  const landingSeparationIsSafe = (candidate) => {
-    const distance = Math.hypot(candidate.x - origin.x, candidate.y - origin.y);
-    const candidateRadius = safeLandingRegionRadius(scene, candidate, levelId);
-    return distance >= portalRadius + candidateRadius + LANDING_CLEARANCE_PX;
+    if (!best) return null;
+    const { rect, ...point } = best;
+    occupied.push(rect);
+    // Reuse the chosen side if the endpoint is exactly on a wall.
+    sideHint = point;
+    return point;
   };
-  const minimumDistance = portalRadius + LANDING_CLEARANCE_PX + 1;
+}
 
-  if (blockingWalls.length === 0) {
-    const directCandidate = {
-      x: origin.x + Math.cos(preferredAngle) * minimumDistance,
-      y: origin.y + Math.sin(preferredAngle) * minimumDistance
-    };
-    if (candidateIsSafe(directCandidate, origin, footprint, [], strictClearance, bounds, landingSeparationIsSafe)) {
-      return { ...directCandidate, levelId: levelId ?? null, footprintFit: true };
-    }
+export function findSafeLandingPoints(scene, origin, tokens, levelId = null, target = null, sideHint = null) {
+  if (!scene || !Number.isFinite(origin?.x) || !Number.isFinite(origin?.y)) return null;
+  const find = landingSearch(scene, origin, levelId, target, tokens, sideHint ?? flag(target, "sideHint"));
+  const points = tokens.map(find);
+  return points.every(Boolean) ? points : null;
+}
 
-    const strictFallback = findNearestSafePoint(
-      origin, minimumDistance, footprint, [], strictClearance, bounds,
-      preferredAngle, gridSize, null, landingSeparationIsSafe
-    );
-    if (strictFallback) return { ...strictFallback, levelId: levelId ?? null, footprintFit: true };
-
-    // Wall-free but tight maps: keep the exact clicked portal position and
-    // use a tiny landing center rather than refusing the portal pair.
-    const compactFootprint = { width: 1, height: 1, halfDiagonal: Math.SQRT2 / 2 };
-    const compactClearance = 1.5;
-    const compactCandidate = {
-      x: origin.x + Math.cos(preferredAngle) * minimumDistance,
-      y: origin.y + Math.sin(preferredAngle) * minimumDistance
-    };
-    if (candidateIsSafe(compactCandidate, origin, compactFootprint, [], compactClearance, bounds, landingSeparationIsSafe)) {
-      return { ...compactCandidate, levelId: levelId ?? null, footprintFit: false };
-    }
-
-    const compactFallback = findNearestSafePoint(
-      origin, minimumDistance, compactFootprint, [], compactClearance, bounds,
-      preferredAngle, gridSize, 6, landingSeparationIsSafe
-    );
-    return compactFallback ? { ...compactFallback, levelId: levelId ?? null, footprintFit: false } : null;
-  }
-
-  const maximumDistance = bounds.width !== null && bounds.height !== null
-    ? Math.hypot(bounds.width, bounds.height)
-    : minimumDistance + gridSize * 24;
-  const strictStep = Math.max(8, Math.min(24, gridSize * 0.2));
-  const strictPoint = searchRadially(
-    origin, minimumDistance, maximumDistance, footprint, blockingWalls,
-    strictClearance, bounds, preferredAngle, strictStep, landingSeparationIsSafe
-  );
-  if (strictPoint) return { ...strictPoint, levelId: levelId ?? null, footprintFit: true };
-
-  const strictFallback = findNearestSafePoint(
-    origin, minimumDistance, footprint, blockingWalls, strictClearance,
-    bounds, preferredAngle, gridSize, null, landingSeparationIsSafe
-  );
-  if (strictFallback) return { ...strictFallback, levelId: levelId ?? null, footprintFit: true };
-
-  // Compact fallback: preserve wall-side awareness and a clear destination
-  // center, but do not require the complete Token footprint to fit. This is
-  // what allows a narrow doorway/corridor to keep working without crossing a
-  // movement-blocking wall.
-  const compactFootprint = { width: 1, height: 1, halfDiagonal: Math.SQRT2 / 2 };
-  const compactClearance = POINT_CLEARANCE_PX;
-  const compactStep = Math.max(6, Math.min(16, gridSize * 0.12));
-  const compactPoint = searchRadially(
-    origin, minimumDistance, maximumDistance, compactFootprint, blockingWalls,
-    compactClearance, bounds, preferredAngle, compactStep, landingSeparationIsSafe
-  );
-  if (compactPoint) return { ...compactPoint, levelId: levelId ?? null, footprintFit: false };
-
-  const compactFallback = findNearestSafePoint(
-    origin, minimumDistance, compactFootprint, blockingWalls,
-    compactClearance, bounds, preferredAngle, gridSize, 6, landingSeparationIsSafe
-  );
-  if (compactFallback) return { ...compactFallback, levelId: levelId ?? null, footprintFit: false };
-
-  return null;
+export function findSafeLandingPoint(scene, origin, tokens, levelId = null, target = null, sideHint = null) {
+  return findSafeLandingPoints(scene, origin, tokens?.length ? tokens : [{}], levelId, target, sideHint)?.[0] ?? null;
 }

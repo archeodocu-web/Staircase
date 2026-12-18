@@ -1,3 +1,4 @@
+import { placementPoint } from "./wall-placement.js";
 import { placeEndpoint, cancelPending } from "./pairing.js";
 import { state } from "./state.js";
 
@@ -21,7 +22,7 @@ export class StaircasePlacementLayer extends foundry.canvas.layers.InteractionLa
     const snapped = !shiftKey && canvas.grid
       ? canvas.grid.getSnappedPoint(point, { mode: CONST.GRID_SNAPPING_MODES.CENTER, resolution: 2 })
       : point;
-    void placeEndpoint({ x: Math.round(snapped.x), y: Math.round(snapped.y) });
+    void placeEndpoint(placementPoint(canvas.scene, point, snapped, canvas.level?.id));
   }
 
   _onClickRight(event) {
