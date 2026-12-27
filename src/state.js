@@ -9,8 +9,6 @@ export const state = {
   pendingSprite: null,
   lastZoomScale: null,
   markerRefreshGeneration: 0,
-  markerTextures: new Map(),
-  statusTextures: new Map(),
   hoveredRegionUuid: null,
   hoveredSprite: null,
   tooltipElement: null,

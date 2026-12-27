@@ -1,3 +1,10 @@
+## 3.2.24
+
+- Limit icon references to a single overlay build and pin the module’s SVG sources until canvas teardown when Foundry supports it.
+- Validate loaded textures and their backing resources. Detect expired live icons and refresh the overlay after WebGL context restoration.
+- Show a locally drawn arrow when a portal icon fails to load. Retry with backoff and report the affected path in the browser console.
+- Add eight simulated overlay tests. Portal data, teleport behavior, landing calculations and player visibility rules are unchanged.
+
 ## 3.2.23
 
 - Added a world setting for the free-space landing radius (30–40 px, default 35 px). Tight spaces adapt to walls, scene padding, and the actual neighboring teleport triggers.

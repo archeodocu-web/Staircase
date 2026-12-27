@@ -22,6 +22,7 @@ import {
   toggleRegionHidden,
   toggleRegionLocked
 } from "./region-pairs.js";
+import { loadIcon, releaseIcons, watchIcons } from "./icon-textures.js";
 import { state } from "./state.js";
 import { teleportFromMarker } from "./region-teleport.js";
 
@@ -143,32 +144,16 @@ function removeContainer() {
   destroyContainer(container);
 }
 
-async function getMarkerTexture(type) {
-  if (state.markerTextures.has(type)) return state.markerTextures.get(type);
-  const path = MARKER_ICONS[type] ?? MARKER_ICONS[DEFAULT_PORTAL_TYPE];
-  const texture = await foundry.canvas.loadTexture(path);
-  state.markerTextures.set(type, texture);
-  return texture;
-}
-
-async function getStatusTexture(status) {
-  if (state.statusTextures.has(status)) return state.statusTextures.get(status);
-  const path = STATUS_ICONS[status];
-  if (!path) return null;
-  const texture = await foundry.canvas.loadTexture(path);
-  state.statusTextures.set(status, texture);
-  return texture;
-}
-
 /** GM-only badges communicate portal state without changing the player marker. */
-async function addGmStatusBadges(sprite, region) {
+async function addGmStatusBadges(sprite, region, icons, isCurrent) {
   if (!game.user?.isGM) return;
   const statuses = [];
   if (getRegionFlag(region, "locked") === true) statuses.push("locked");
   if (getRegionFlag(region, "hidden") === true) statuses.push("hidden");
   for (let index = 0; index < statuses.length; index += 1) {
     try {
-      const texture = await getStatusTexture(statuses[index]);
+      const texture = await loadIcon(icons, STATUS_ICONS[statuses[index]], isCurrent, true);
+      if (!isCurrent()) return;
       if (!texture) continue;
       const badge = new PIXI.Sprite(texture);
       badge.anchor.set(0.5);
@@ -568,8 +553,8 @@ function handlePortalMarkerPointerDown(regionUuid, event) {
 
 /**
  * Convert a browser pointer position into Pixi renderer coordinates and find
- * the marker under it. The marker sprites themselves stay event-transparent,
- * so a click on top of a portal can never steal Token selection or movement.
+ * the marker under it for GM hover and context menus. Primary clicks use
+ * the marker sprite’s own pointerdown handler and circular hit area.
  */
 function markerAtPointer(event) {
   const renderer = canvas.app?.renderer;
@@ -601,6 +586,11 @@ function markerAtPointer(event) {
     }
   }
   return nearest;
+}
+
+function recoverMarkers() {
+  if (!canvas.ready || !state.markerContainer) return;
+  void refreshMarkers({ keepMenu: true }).catch(error => console.error("Staircase | Icon recovery failed.", error));
 }
 
 function registerMarkerDomEvents() {
@@ -636,10 +626,12 @@ function registerMarkerDomEvents() {
   };
 
   const onPointerLeave = () => clearHoveredPortal();
+  view.addEventListener("webglcontextrestored", recoverMarkers);
   view.addEventListener("pointermove", onPointerMove);
   view.addEventListener("contextmenu", onContextMenu);
   view.addEventListener("pointerleave", onPointerLeave);
   markerInputCleanup = () => {
+    view.removeEventListener("webglcontextrestored", recoverMarkers);
     view.removeEventListener("pointermove", onPointerMove);
     view.removeEventListener("contextmenu", onContextMenu);
     view.removeEventListener("pointerleave", onPointerLeave);
@@ -658,15 +650,18 @@ function isObsoleteRefresh(generation, sceneId) {
  * committed, so asynchronous texture loads cannot resurrect deleted markers
  * or replace a marker set belonging to a scene that is no longer active.
  */
-export async function refreshMarkers() {
+export async function refreshMarkers({ keepMenu = false } = {}) {
   const generation = ++state.markerRefreshGeneration;
-  closePortalMenu();
+  if (!keepMenu) closePortalMenu();
   if (!canvas.ready || !canvas.controls || !canvas.scene) return;
   const sceneId = canvas.scene.id;
   const container = new PIXI.Container();
   container.label = "Staircase portal markers";
   container.eventMode = "passive";
   container.sortableChildren = true;
+  const icons = new Map();
+  const isCurrent = () => !isObsoleteRefresh(generation, sceneId);
+  const markerIcon = type => loadIcon(icons, MARKER_ICONS[type] ?? MARKER_ICONS[DEFAULT_PORTAL_TYPE], isCurrent);
   const markerSprites = new Map();
   let pendingSprite = null;
   const regions = regionsOnScene();
@@ -695,7 +690,7 @@ export async function refreshMarkers() {
   if (state.pending?.sceneId === sceneId) {
     const pendingType = state.pending.portalType ?? state.portalType ?? DEFAULT_PORTAL_TYPE;
     try {
-      const texture = await getMarkerTexture(pendingType);
+      const texture = await markerIcon(pendingType);
       if (isObsoleteRefresh(generation, sceneId)) {
         destroyContainer(container);
         return;
@@ -731,7 +726,7 @@ export async function refreshMarkers() {
     if (!point) continue;
 
     try {
-      const texture = await getMarkerTexture(portalType(region));
+      const texture = await markerIcon(portalType(region));
       if (isObsoleteRefresh(generation, sceneId)) {
         destroyContainer(container);
         return;
@@ -752,7 +747,7 @@ export async function refreshMarkers() {
       sprite.cursor = "pointer";
       sprite.hitArea = new PIXI.Circle(0, 0, markerHitRadius(sprite));
       sprite.on("pointerdown", (event) => handlePortalMarkerPointerDown(current.uuid, event));
-      await addGmStatusBadges(sprite, current);
+      await addGmStatusBadges(sprite, current, icons, isCurrent);
       if (isObsoleteRefresh(generation, sceneId)) {
         sprite.destroy({ children: true });
         destroyContainer(container);
@@ -795,6 +790,7 @@ export async function refreshMarkers() {
     }
   }
   destroyContainer(previousContainer);
+  watchIcons(icons, isCurrent, recoverMarkers);
 }
 
 export async function deleteHoveredPortalPair(regionUuid = state.hoveredRegionUuid) {
@@ -833,6 +829,7 @@ export function removeMarkers() {
   closePortalMenu();
   markerInputCleanup?.();
   removeContainer();
+  releaseIcons();
 }
 
 export function clearPortalHover({ refresh = true } = {}) {
